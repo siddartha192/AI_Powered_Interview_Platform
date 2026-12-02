@@ -14,6 +14,10 @@ from app.services.job_application_service import (
     update_application_status
 )
 
+from app.services.notification_service import (
+    create_notification
+)
+
 from app.services.job_service import get_job_by_id
 
 from app.services.recruiter_service import (
@@ -78,6 +82,24 @@ def submit_application(
         application_id = apply_for_job(
             str(current_user["_id"]),
             request
+        )
+
+        # Notify the candidate.
+        create_notification(
+            user_id=str(current_user["_id"]),
+            notification_type="application_submitted",
+            title="Application Submitted",
+            message="Your application has been submitted successfully.",
+            related_id=application_id
+        )
+
+        # Notify the recruiter who owns the job.
+        create_notification(
+            user_id=job["recruiter_id"],
+            notification_type="new_application",
+            title="New Job Application",
+            message=f"A candidate applied for {job['title']}.",
+            related_id=application_id
         )
 
         return {
@@ -217,6 +239,16 @@ def change_application_status(
             detail="Application not found"
         )
 
+    # Notify candidate about application status change
+    create_notification(
+        user_id=application["candidate_id"],
+        notification_type="application_status_updated",
+        title="Application Status Updated",
+        message=f"Your application status is now: {request.status}.",
+        related_id=application_id
+    )
+
     return {
         "message": "Application status updated successfully"
     }
+

@@ -200,4 +200,25 @@ def create_database_indexes():
         [("recruiter_id", 1), ("created_at", -1)]
     )
 
+
+    database["job_applications"].create_index(
+        [
+            ("candidate_id", 1),
+            ("job_id", 1)
+        ],
+        unique=True
+    )
+
+    database["job_applications"].create_index(
+        [("job_id", 1), ("applied_at", -1)]
+    )
+
+    database["notifications"].create_index(
+        [
+            ("user_id", 1),
+            ("is_read", 1),
+            ("created_at", -1)
+        ]
+    )
+
     print("Database indexes created successfully!")

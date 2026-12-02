@@ -1,80 +1,98 @@
-from app.config import database as database_module
+import app.config.database as database_module
 
 
 def get_recruiter_dashboard(recruiter_id):
 
     database = database_module.database
 
-    jobs = database["job_posts"]
+    jobs_collection = database["jobs"]
+    applications_collection = database["job_applications"]
 
-    applications = database["job_applications"]
+    # Find all jobs belonging to this recruiter.
+    recruiter_jobs = list(
+        jobs_collection.find(
+            {"recruiter_id": recruiter_id},
+            {"_id": 1}
+        )
+    )
 
-    total_jobs = jobs.count_documents({
+    job_ids = [
+        str(job["_id"])
+        for job in recruiter_jobs
+    ]
 
-        "recruiter_id": recruiter_id
+    total_jobs = len(job_ids)
 
-    })
-
-    open_jobs = jobs.count_documents({
-
+    open_jobs = jobs_collection.count_documents({
         "recruiter_id": recruiter_id,
-
         "status": "open"
-
     })
 
-    total_applications = applications.count_documents({
-
-        "recruiter_id": recruiter_id
-
-    })
-
-    shortlisted = applications.count_documents({
-
+    closed_jobs = jobs_collection.count_documents({
         "recruiter_id": recruiter_id,
-
-        "status": "shortlisted"
-
+        "status": "closed"
     })
 
-    rejected = applications.count_documents({
+    status_counts = {
+        "applied": 0,
+        "under_review": 0,
+        "shortlisted": 0,
+        "rejected": 0,
+        "interview_scheduled": 0,
+        "hired": 0
+    }
 
-        "recruiter_id": recruiter_id,
+    total_applications = 0
+    recent_applications = []
 
-        "status": "rejected"
+    if job_ids:
 
-    })
+        total_applications = applications_collection.count_documents({
+            "job_id": {"$in": job_ids}
+        })
 
-    interview_candidates = applications.count_documents({
+        # Group applications by their current status.
+        pipeline = [
+            {
+                "$match": {
+                    "job_id": {"$in": job_ids}
+                }
+            },
+            {
+                "$group": {
+                    "_id": "$status",
+                    "count": {"$sum": 1}
+                }
+            }
+        ]
 
-        "recruiter_id": recruiter_id,
+        status_results = list(
+            applications_collection.aggregate(pipeline)
+        )
 
-        "status": "interview"
+        for item in status_results:
+            status_counts[item["_id"]] = item["count"]
 
-    })
+        # Retrieve latest applications.
+        latest = applications_collection.find(
+            {"job_id": {"$in": job_ids}}
+        ).sort("applied_at", -1).limit(5)
 
-    hired = applications.count_documents({
+        for application in latest:
 
-        "recruiter_id": recruiter_id,
-
-        "status": "hired"
-
-    })
+            recent_applications.append({
+                "application_id": str(application["_id"]),
+                "candidate_id": application["candidate_id"],
+                "job_id": application["job_id"],
+                "status": application["status"],
+                "applied_at": application["applied_at"]
+            })
 
     return {
-
         "total_jobs": total_jobs,
-
         "open_jobs": open_jobs,
-
+        "closed_jobs": closed_jobs,
         "total_applications": total_applications,
-
-        "shortlisted_candidates": shortlisted,
-
-        "rejected_candidates": rejected,
-
-        "interview_candidates": interview_candidates,
-
-        "hired_candidates": hired
-
+        "application_status_counts": status_counts,
+        "recent_applications": recent_applications
     }

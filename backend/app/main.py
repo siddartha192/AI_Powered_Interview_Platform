@@ -24,6 +24,9 @@ from app.routes import coding_question
 from app.routes import recruiter
 from app.routes import job
 from app.routes import job_application
+from app.routes import recruiter_candidates
+from app.routes import recruiter_dashboard
+from app.routes import notification
 
 
 
@@ -79,6 +82,12 @@ app.include_router(coding_submission.router)
 app.include_router(recruiter.router)
 app.include_router(job.router)
 app.include_router(job_application.router)
+app.include_router(recruiter_candidates.router)
+app.include_router(recruiter_dashboard.router)
+app.include_router(notification.router)
+
+
+
 
 
 
