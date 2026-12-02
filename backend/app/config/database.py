@@ -187,4 +187,17 @@ def create_database_indexes():
         [("difficulty", 1), ("created_at", -1)]
     )
 
+    database["recruiter_profiles"].create_index(
+        [("user_id", 1)],
+        unique=True
+    )
+
+    database["jobs"].create_index(
+        [("status", 1), ("created_at", -1)]
+    )
+
+    database["jobs"].create_index(
+        [("recruiter_id", 1), ("created_at", -1)]
+    )
+
     print("Database indexes created successfully!")

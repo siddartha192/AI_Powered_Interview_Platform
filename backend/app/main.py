@@ -21,6 +21,9 @@ from app.routes import dashboard
 from app.routes import code_execution
 from app.routes import coding_evaluation
 from app.routes import coding_question
+from app.routes import recruiter
+from app.routes import job
+from app.routes import job_application
 
 
 
@@ -73,6 +76,9 @@ app.include_router(coding_question.router)
 app.include_router(coding_question.router)
 app.include_router(code_execution.router)
 app.include_router(coding_submission.router)
+app.include_router(recruiter.router)
+app.include_router(job.router)
+app.include_router(job_application.router)
 
 
 
