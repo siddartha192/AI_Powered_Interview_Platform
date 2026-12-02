@@ -1,0 +1,15 @@
+
+from fastapi import APIRouter
+
+router = APIRouter(
+    tags=["Health"]
+)
+
+
+@router.get("/health")
+def health_check():
+
+    return {
+        "status": "healthy",
+        "message": "AI Interview Platform Backend is running"
+    }
