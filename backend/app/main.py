@@ -16,6 +16,12 @@ from app.routes import job_analysis
 from app.routes import interview
 from app.routes import skill_profile
 from app.routes import jobs
+from app.routes import coding_submission
+from app.routes import dashboard
+
+
+
+
 
 from app.routes.candidate import router as candidate_router
 from app.routes.health import router as health_router
@@ -52,6 +58,11 @@ app.include_router(job_analysis.router)
 app.include_router(interview.router)
 app.include_router(skill_profile.router)
 app.include_router(jobs.router)
+app.include_router(coding_submission.router)
+app.include_router(dashboard.router)
+
+
+
 
 
 
