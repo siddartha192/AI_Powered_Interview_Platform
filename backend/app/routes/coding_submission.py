@@ -1,9 +1,27 @@
 from fastapi import APIRouter, Depends, HTTPException
-
+import httpx
 from app.utils.security import get_current_user
+
 from app.services.coding_submission_service import (
     get_my_submissions,
     get_submission_by_id
+)
+
+
+from app.schemas.coding_submission import (
+    CodingSubmissionRequest
+)
+
+from app.services.coding_question_service import (
+    get_question_for_evaluation
+)
+
+from app.services.coding_submission_evaluation_service import (
+    evaluate_submission
+)
+
+from app.services.coding_submission_persistence_service import (
+    save_coding_submission
 )
 
 router = APIRouter(
@@ -40,3 +58,83 @@ def read_submission(
         )
 
     return submission
+
+
+@router.post("/submit")
+async def submit_coding_solution(
+    request: CodingSubmissionRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    question = get_question_for_evaluation(
+        request.question_id
+    )
+
+    if not question:
+        raise HTTPException(
+            status_code=404,
+            detail="Coding question not found"
+        )
+
+    supported_languages = question.get(
+        "supported_languages", []
+    )
+
+    if request.language.lower() not in [
+        language.lower()
+        for language in supported_languages
+    ]:
+        raise HTTPException(
+            status_code=400,
+            detail="Language not supported for this question"
+        )
+
+    try:
+        evaluation = await evaluate_submission(
+            source_code=request.source_code,
+            language=request.language,
+            question=question
+        )
+
+        submission_id = save_coding_submission(
+            user_id=str(current_user["_id"]),
+            question_id=request.question_id,
+            language=request.language.lower(),
+            source_code=request.source_code,
+            evaluation=evaluation
+        )
+
+        return {
+            "message": "Coding submission evaluated",
+            "submission_id": submission_id,
+            "status": evaluation["status"],
+            "score": evaluation["score"],
+            "test_cases_passed": evaluation[
+                "test_cases_passed"
+            ],
+            "total_test_cases": evaluation[
+                "total_test_cases"
+            ],
+            "execution_time_ms": evaluation[
+                "execution_time_ms"
+            ],
+            "memory_kb": evaluation["memory_kb"],
+            "test_results": evaluation["test_results"]
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except TimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="Execution service timed out"
+        )
+
+    except httpx.HTTPError:
+        raise HTTPException(
+            status_code=502,
+            detail="Execution service unavailable"
+        )

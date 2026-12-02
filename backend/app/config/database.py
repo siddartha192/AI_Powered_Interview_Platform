@@ -173,7 +173,7 @@ def create_database_indexes():
             ("applied_at", -1)
         ]
     )
-    
+
 
     database["coding_submissions"].create_index(
         [("user_id", 1), ("submitted_at", -1)]
@@ -181,6 +181,10 @@ def create_database_indexes():
 
     database["interview_sessions"].create_index(
         [("user_id", 1), ("status", 1)]
+    )
+
+    database["coding_questions"].create_index(
+        [("difficulty", 1), ("created_at", -1)]
     )
 
     print("Database indexes created successfully!")

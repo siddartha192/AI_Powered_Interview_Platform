@@ -1,6 +1,15 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import datetime
+
+
+class CodingSubmissionRequest(BaseModel):
+    question_id: str
+    language: str
+    source_code: str = Field(
+        min_length=1,
+        max_length=50000
+    )
 
 
 class CodingSubmissionResponse(BaseModel):

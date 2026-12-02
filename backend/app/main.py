@@ -18,7 +18,9 @@ from app.routes import skill_profile
 from app.routes import jobs
 from app.routes import coding_submission
 from app.routes import dashboard
-
+from app.routes import code_execution
+from app.routes import coding_evaluation
+from app.routes import coding_question
 
 
 
@@ -27,6 +29,11 @@ from app.routes.candidate import router as candidate_router
 from app.routes.health import router as health_router
 from app.routes.auth import router as auth_router
 from app.routes.profile import router as profile_router
+from app.routes import (
+    coding_question,
+    code_execution,
+    coding_submission
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -60,9 +67,12 @@ app.include_router(skill_profile.router)
 app.include_router(jobs.router)
 app.include_router(coding_submission.router)
 app.include_router(dashboard.router)
-
-
-
+app.include_router(code_execution.router)
+app.include_router(coding_evaluation.router)
+app.include_router(coding_question.router)
+app.include_router(coding_question.router)
+app.include_router(code_execution.router)
+app.include_router(coding_submission.router)
 
 
 
