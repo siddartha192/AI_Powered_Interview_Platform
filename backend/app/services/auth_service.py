@@ -1,4 +1,7 @@
+
 import bcrypt
+
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from pymongo.errors import DuplicateKeyError
@@ -6,36 +9,48 @@ from pymongo.errors import DuplicateKeyError
 from app.config.database import get_database
 from app.models.user import serialize_user
 
-def get_user_collections():
-    db = get_database()
 
-    return db["users"]
+def get_user_collection():
+    return get_database()["users"]
+
 
 def hash_password(password: str) -> str:
     password_bytes = password.encode("utf-8")
+
     if len(password_bytes) > 72:
         raise HTTPException(
             status_code=400,
-            detail="Password must not exceeds 72 UTF-8 bytes"
+            detail="Password must not exceed 72 UTF-8 bytes"
         )
+
     hashed = bcrypt.hashpw(
         password_bytes,
         bcrypt.gensalt(rounds=12)
     )
+
     return hashed.decode("utf-8")
 
+
 def verify_password(
-        plain_password: str,
-        hashed_password: str
+    plain_password: str,
+    hashed_password: str
 ) -> bool:
-    return bcrypt.checkpw(
-        plain_password.encode("utf-8"),
-        hashed_password.encode("utf-8")
-    )
+
+    try:
+        return bcrypt.checkpw(
+            plain_password.encode("utf-8"),
+            hashed_password.encode("utf-8")
+        )
+    except (ValueError, TypeError):
+        return False
+
 
 def register_user(user_data):
-    collection = get_user_collections()
+    collection = get_user_collection()
+
     email = str(user_data.email).strip().lower()
+
+    # Check whether email is already registered.
     existing_user = collection.find_one({
         "email": email
     })
@@ -45,15 +60,18 @@ def register_user(user_data):
             status_code=409,
             detail="Email is already registered"
         )
-    hash_password = hash_password(
-        user_data.password
-    )
 
+    # Hash the password.
+    hashed_password = hash_password(user_data.password)
+
+    # Public registration always creates a candidate.
     user = {
-        "name" : user_data.name.strip(),
-        "email" : email,
-        "password" : hash_password,
-        "role" : "candidate"
+        "name": user_data.name.strip(),
+        "email": email,
+        "password": hashed_password,
+        "role": "candidate",
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc)
     }
 
     try:
@@ -64,12 +82,17 @@ def register_user(user_data):
             status_code=409,
             detail="Email is already registered"
         )
+
     user["_id"] = result.inserted_id
+
     return serialize_user(user)
 
+
 def login_user(login_data):
-    collection = get_user_collections()
+    collection = get_user_collection()
+
     email = str(login_data.email).strip().lower()
+
     user = collection.find_one({
         "email": email
     })
@@ -80,15 +103,21 @@ def login_user(login_data):
             detail="Invalid email or password"
         )
 
-    password_matches = verify_password(
-        login_data.password,
-        user["password"]
-    )
+    stored_password = user.get("password")
 
-    if not password_matches:
+    if not stored_password or not verify_password(
+        login_data.password,
+        stored_password
+    ):
         raise HTTPException(
             status_code=401,
             detail="Invalid email or password"
+        )
+
+    if not user.get("is_active", True):
+        raise HTTPException(
+            status_code=403,
+            detail="Your account has been deactivated"
         )
 
     return serialize_user(user)

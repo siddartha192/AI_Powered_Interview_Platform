@@ -1,6 +1,13 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.utils.security import get_current_user
+from app.utils.security import (
+    get_current_user,
+    require_verified_recruiter
+)
 
 from app.schemas.job_application import (
     JobApplicationCreate,
@@ -80,32 +87,40 @@ def submit_application(
 
     try:
         application_id = apply_for_job(
-            str(current_user["_id"]),
-            request
-        )
+        str(current_user["_id"]),
+        request,
+        job["recruiter_id"]
+    )
+
 
         # Notify the candidate.
-        create_notification(
-            user_id=str(current_user["_id"]),
-            notification_type="application_submitted",
-            title="Application Submitted",
-            message="Your application has been submitted successfully.",
-            related_id=application_id
-        )
+        try:
+            create_notification(
+                user_id=str(current_user["_id"]),
+                notification_type="application_submitted",
+                title="Application Submitted",
+                message="Your application has been submitted successfully.",
+                related_id=application_id
+            )
+        except Exception:
+            logger.exception("Failed to notify candidate about application")
 
-        # Notify the recruiter who owns the job.
-        create_notification(
-            user_id=job["recruiter_id"],
-            notification_type="new_application",
-            title="New Job Application",
-            message=f"A candidate applied for {job['title']}.",
-            related_id=application_id
-        )
+            # Notify the recruiter who owns the job.
+        try:
+            create_notification(
+                user_id=job["recruiter_id"],
+                notification_type="new_application",
+                title="New Job Application",
+                message=f"A candidate applied for {job['title']}.",
+                related_id=application_id
+            )
+        except Exception:
+            logger.exception("Failed to notify candidate about application")
 
-        return {
-            "message": "Application submitted successfully",
-            "application_id": application_id
-        }
+            return {
+                "message": "Application submitted successfully",
+                "application_id": application_id
+            }
 
     except ValueError as error:
         raise HTTPException(
@@ -133,15 +148,8 @@ def read_my_applications(
 @router.get("/job/{job_id}")
 def read_job_applications(
     job_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_verified_recruiter)
 ):
-
-    if current_user.get("role") != "recruiter":
-        raise HTTPException(
-            status_code=403,
-            detail="Recruiter access required"
-        )
-
     job = get_job_by_id(job_id)
 
     if not job:
@@ -156,18 +164,10 @@ def read_job_applications(
             detail="You cannot view applications for this job"
         )
 
-    profile = get_recruiter_profile(
+    return get_recruiter_applications(
+        job_id,
         str(current_user["_id"])
     )
-
-    if not profile or profile.get("verification_status") != "verified":
-        raise HTTPException(
-            status_code=403,
-            detail="Verified recruiter access required"
-        )
-
-    return get_recruiter_applications(job_id)
-
 
 @router.patch("/{application_id}/status")
 def change_application_status(
@@ -222,10 +222,11 @@ def change_application_status(
 
     try:
         updated = update_application_status(
-            application_id,
-            request.status,
-            request.recruiter_notes
-        )
+        application_id,
+        str(current_user["_id"]),
+        request.status,
+        request.recruiter_notes
+    )
 
     except ValueError as error:
         raise HTTPException(
@@ -240,13 +241,16 @@ def change_application_status(
         )
 
     # Notify candidate about application status change
-    create_notification(
-        user_id=application["candidate_id"],
-        notification_type="application_status_updated",
-        title="Application Status Updated",
-        message=f"Your application status is now: {request.status}.",
-        related_id=application_id
-    )
+    try:
+        create_notification(
+            user_id=application["candidate_id"],
+            notification_type="application_status_updated",
+            title="Application Status Updated",
+            message=f"Your application status is now: {request.status}.",
+            related_id=application_id
+        )
+    except Exception:
+        logger.exception("Failed to notify candidate about application")
 
     return {
         "message": "Application status updated successfully"

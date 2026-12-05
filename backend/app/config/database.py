@@ -154,14 +154,6 @@ def create_database_indexes():
 
     database["job_applications"].create_index(
         [
-            ("job_id", 1),
-            ("candidate_id", 1)
-        ],
-        unique=True
-    )
-
-    database["job_applications"].create_index(
-        [
             ("recruiter_id", 1),
             ("applied_at", -1)
         ]
@@ -213,12 +205,20 @@ def create_database_indexes():
         [("job_id", 1), ("applied_at", -1)]
     )
 
-    database["notifications"].create_index(
-        [
-            ("user_id", 1),
-            ("is_read", 1),
-            ("created_at", -1)
-        ]
+
+    # Resume evaluation
+    db["resume_evaluations"].create_index(
+        [("user_id", 1), ("created_at", -1)]
+    )
+
+    # Parsed resumes
+    db["parsed_resumes"].create_index(
+        [("user_id", 1), ("parsed_at", -1)]
+    )
+
+    # Job skill analysis
+    db["job_skill_analyses"].create_index(
+        [("user_id", 1), ("created_at", -1)]
     )
 
     print("Database indexes created successfully!")

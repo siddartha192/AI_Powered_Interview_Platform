@@ -1,14 +1,17 @@
+
 from datetime import datetime, timezone
+
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 
 import app.config.database as database_module
 
 
 def get_application_collection():
-    return database_module.database["job_applications"]
+    return database_module.get_database()["job_applications"]
 
 
-def apply_for_job(candidate_id, request_data):
+def apply_for_job(candidate_id, request_data, recruiter_id):
 
     collection = get_application_collection()
 
@@ -22,20 +25,27 @@ def apply_for_job(candidate_id, request_data):
             "You have already applied for this job"
         )
 
+    current_time = datetime.now(timezone.utc)
+
     application = {
         "candidate_id": candidate_id,
+        "recruiter_id": recruiter_id,
         "job_id": request_data.job_id,
         "resume_id": request_data.resume_id,
         "cover_letter": request_data.cover_letter,
-
         "status": "applied",
         "recruiter_notes": None,
-
-        "applied_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc)
+        "applied_at": current_time,
+        "updated_at": current_time
     }
 
-    result = collection.insert_one(application)
+    try:
+        result = collection.insert_one(application)
+
+    except DuplicateKeyError:
+        raise ValueError(
+            "You have already applied for this job"
+        )
 
     return str(result.inserted_id)
 
@@ -45,6 +55,7 @@ def serialize_application(application):
     return {
         "id": str(application["_id"]),
         "candidate_id": application["candidate_id"],
+        "recruiter_id": application.get("recruiter_id"),
         "job_id": application["job_id"],
         "resume_id": application["resume_id"],
         "cover_letter": application.get("cover_letter"),
@@ -67,10 +78,11 @@ def get_candidate_applications(candidate_id):
     ]
 
 
-def get_recruiter_applications(job_id):
+def get_recruiter_applications(job_id, recruiter_id):
 
     applications = get_application_collection().find({
-        "job_id": job_id
+        "job_id": job_id,
+        "recruiter_id": recruiter_id
     }).sort("applied_at", -1)
 
     return [
@@ -81,6 +93,7 @@ def get_recruiter_applications(job_id):
 
 def update_application_status(
     application_id,
+    recruiter_id,
     status,
     recruiter_notes=None
 ):
@@ -101,7 +114,10 @@ def update_application_status(
         raise ValueError("Invalid application status")
 
     result = get_application_collection().update_one(
-        {"_id": ObjectId(application_id)},
+        {
+            "_id": ObjectId(application_id),
+            "recruiter_id": recruiter_id
+        },
         {
             "$set": {
                 "status": status,

@@ -1,14 +1,15 @@
+
 import app.config.database as database_module
 
 
 def get_recruiter_dashboard(recruiter_id):
 
-    database = database_module.database
+    database = database_module.get_database()
 
-    jobs_collection = database["jobs"]
+    jobs_collection = database["job_posts"]
     applications_collection = database["job_applications"]
 
-    # Find all jobs belonging to this recruiter.
+    # Find jobs belonging to this recruiter.
     recruiter_jobs = list(
         jobs_collection.find(
             {"recruiter_id": recruiter_id},
@@ -47,17 +48,17 @@ def get_recruiter_dashboard(recruiter_id):
 
     if job_ids:
 
-        total_applications = applications_collection.count_documents({
-            "job_id": {"$in": job_ids}
-        })
+        application_filter = {
+            "job_id": {"$in": job_ids},
+            "recruiter_id": recruiter_id
+        }
 
-        # Group applications by their current status.
+        total_applications = applications_collection.count_documents(
+            application_filter
+        )
+
         pipeline = [
-            {
-                "$match": {
-                    "job_id": {"$in": job_ids}
-                }
-            },
+            {"$match": application_filter},
             {
                 "$group": {
                     "_id": "$status",
@@ -71,11 +72,11 @@ def get_recruiter_dashboard(recruiter_id):
         )
 
         for item in status_results:
-            status_counts[item["_id"]] = item["count"]
+            if item["_id"] in status_counts:
+                status_counts[item["_id"]] = item["count"]
 
-        # Retrieve latest applications.
         latest = applications_collection.find(
-            {"job_id": {"$in": job_ids}}
+            application_filter
         ).sort("applied_at", -1).limit(5)
 
         for application in latest:
