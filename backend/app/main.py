@@ -7,6 +7,8 @@ from app.config.database import (
     connect_to_mongodb,
     close_mongodb_connection
 )
+
+
 from app.routes import candidate_profile
 from app.routes import resume
 from app.routes import resume_parser
@@ -27,6 +29,8 @@ from app.routes import job_application
 from app.routes import recruiter_candidates
 from app.routes import recruiter_dashboard
 from app.routes import notification
+from app.routes import admin
+from app.routes import recruiter_verification
 
 
 
@@ -85,7 +89,8 @@ app.include_router(job_application.router)
 app.include_router(recruiter_candidates.router)
 app.include_router(recruiter_dashboard.router)
 app.include_router(notification.router)
-
+app.include_router(admin.router)
+app.include_router(recruiter_verification.router)
 
 
 
