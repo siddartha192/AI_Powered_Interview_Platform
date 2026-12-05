@@ -1,10 +1,7 @@
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.utils.security import get_current_user
-
-from app.services.recruiter_service import (
-    get_recruiter_profile
-)
+from app.utils.security import require_verified_recruiter
 
 from app.services.recruiter_candidate_service import (
     get_recruiter_candidate_data,
@@ -17,34 +14,12 @@ router = APIRouter(
 )
 
 
-def verify_active_recruiter(current_user):
-
-    if current_user.get("role") != "recruiter":
-        raise HTTPException(
-            status_code=403,
-            detail="Recruiter access required"
-        )
-
-    profile = get_recruiter_profile(
-        str(current_user["_id"])
-    )
-
-    if not profile or profile.get("verification_status") != "verified":
-        raise HTTPException(
-            status_code=403,
-            detail="Verified recruiter access required"
-        )
-
-
 @router.get("/job/{job_id}")
 def list_job_candidates(
     job_id: str,
     status: str = Query(default=None),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_verified_recruiter)
 ):
-
-    verify_active_recruiter(current_user)
-
     allowed_statuses = [
         "applied",
         "under_review",
@@ -78,11 +53,8 @@ def list_job_candidates(
 @router.get("/application/{application_id}")
 def read_candidate_details(
     application_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_verified_recruiter)
 ):
-
-    verify_active_recruiter(current_user)
-
     candidate_data = get_recruiter_candidate_data(
         application_id,
         str(current_user["_id"])

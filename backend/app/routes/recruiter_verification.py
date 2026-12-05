@@ -25,10 +25,12 @@ def require_admin(current_user):
             detail="Admin access required"
         )
 
+    return current_user
+
 
 @router.get("/pending")
 def pending_recruiters(
-    current_user=Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     require_admin(current_user)
 
@@ -39,23 +41,29 @@ def pending_recruiters(
 def verify_recruiter(
     user_id: str,
     request: RecruiterVerificationUpdate,
-    current_user=Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     require_admin(current_user)
 
-    result = update_recruiter_verification(
-        user_id,
-        request.status,
-        request.admin_notes
-    )
+    try:
+        result = update_recruiter_verification(
+            user_id,
+            request.status,
+            request.admin_notes
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
     if result is None:
         raise HTTPException(
             status_code=404,
-            detail="Recruiter profile not found"
+            detail="Recruiter profile or recruiter account not found"
         )
 
     return {
-        "message": "Recruiter verification updated",
+        "message": "Recruiter verification updated successfully",
         "data": result
     }

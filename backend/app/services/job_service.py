@@ -1,19 +1,36 @@
-
 from datetime import datetime, timezone
 
 from bson import ObjectId
 
 import app.config.database as database_module
 
+ALLOWED_UPDATE_FIELDS = {
+    "title",
+    "description",
+    "required_skills",
+    "experience_min",
+    "experience_max",
+    "salary_min",
+    "salary_max",
+    "employment_type",
+    "location",
+    "application_deadline",
+    "status",
+}
+VALID_JOB_STATUSES = {"open", "closed"}
 
-# Use job_posts consistently throughout the application.
+
 def get_job_collection():
+    """Return the job_posts collection."""
     return database_module.get_database()["job_posts"]
 
 
-def convert_job_data(job_data):
-    """Convert a Pydantic model into a dictionary."""
+def _is_valid_object_id(value: str) -> bool:
+    return isinstance(value, str) and len(value) == 24 and ObjectId.is_valid(value)
 
+
+def convert_job_data(job_data):
+    """Convert a Pydantic model or mapping into a dictionary."""
     if hasattr(job_data, "model_dump"):
         return job_data.model_dump(exclude_unset=True)
 
@@ -24,151 +41,102 @@ def convert_job_data(job_data):
 
 
 def serialize_job(job):
+    """Convert a MongoDB job document for API responses."""
     if not job:
         return None
 
-    job = job.copy()
-    job["_id"] = str(job["_id"])
-
-    return job
+    serialized = job.copy()
+    serialized["_id"] = str(serialized["_id"])
+    return serialized
 
 
 def create_job(job_data, recruiter_id, company_name):
-
+    """Insert a new open job post and return its string ID."""
     job = convert_job_data(job_data)
 
-    # Prevent client data from controlling ownership or status.
-    job.pop("_id", None)
-    job.pop("recruiter_id", None)
-    job.pop("status", None)
-    job.pop("created_at", None)
-    job.pop("updated_at", None)
-
-    # The verified recruiter profile supplies the company name.
-    job["company_name"] = company_name
-    job["recruiter_id"] = recruiter_id
-
-    job["status"] = "open"
+    # Prevent client data from controlling ownership, timestamps, or initial status.
+    for protected_field in ("_id", "recruiter_id", "status", "created_at", "updated_at"):
+        job.pop(protected_field, None)
 
     current_time = datetime.now(timezone.utc)
-
+    job["company_name"] = company_name
+    job["recruiter_id"] = recruiter_id
+    job["status"] = "open"
     job["created_at"] = current_time
     job["updated_at"] = current_time
 
     result = get_job_collection().insert_one(job)
-
-    job["_id"] = str(result.inserted_id)
-
-    return job["_id"]
+    return str(result.inserted_id)
 
 
 def get_open_jobs():
-
-    jobs = get_job_collection().find({
-        "status": "open"
-    }).sort("created_at", -1)
-
-    return [
-        serialize_job(job)
-        for job in jobs
-    ]
+    """Return all open job posts ordered by newest first."""
+    jobs = get_job_collection().find({"status": "open"}).sort("created_at", -1)
+    return [serialize_job(job) for job in jobs]
 
 
 def get_recruiter_jobs(recruiter_id):
-
-    jobs = get_job_collection().find({
-        "recruiter_id": recruiter_id
-    }).sort("created_at", -1)
-
-    return [
-        serialize_job(job)
-        for job in jobs
-    ]
+    """Return all job posts owned by a given recruiter."""
+    jobs = get_job_collection().find({"recruiter_id": recruiter_id}).sort("created_at", -1)
+    return [serialize_job(job) for job in jobs]
 
 
 def get_job_by_id(job_id):
-
-    if not ObjectId.is_valid(job_id):
+    """Return a single job post by ID, or None if invalid/not found."""
+    if not _is_valid_object_id(job_id):
         return None
 
-    job = get_job_collection().find_one({
-        "_id": ObjectId(job_id)
-    })
-
+    job = get_job_collection().find_one({"_id": ObjectId(job_id)})
     return serialize_job(job)
 
 
 def update_job(job_id, recruiter_id, update_data):
-
-    if not ObjectId.is_valid(job_id):
+    """Update allowed fields on a recruiter-owned job post."""
+    if not _is_valid_object_id(job_id):
         return None
 
-    updates = convert_job_data(update_data)
-
-    allowed_fields = {
-        "title",
-        "description",
-        "required_skills",
-        "experience_required",
-        "experience_min",
-        "experience_max",
-        "salary_min",
-        "salary_max",
-        "location",
-        "job_type",
-        "status"
-    }
-
+    raw_updates = convert_job_data(update_data)
     updates = {
         key: value
-        for key, value in updates.items()
-        if key in allowed_fields and value is not None
+        for key, value in raw_updates.items()
+        if key in ALLOWED_UPDATE_FIELDS and value is not None
     }
 
     if not updates:
         return None
 
-    if "status" in updates and updates["status"] not in [
-        "open",
-        "closed"
-    ]:
+    if "status" in updates and updates["status"] not in VALID_JOB_STATUSES:
         raise ValueError("Invalid job status")
 
-    if (
-        "experience_min" in updates
-        and "experience_max" in updates
-        and updates["experience_max"] is not None
-        and updates["experience_max"] < updates["experience_min"]
-    ):
+    collection = get_job_collection()
+    oid = ObjectId(job_id)
+
+    existing_job = collection.find_one({"_id": oid, "recruiter_id": recruiter_id})
+    if not existing_job:
+        return None
+
+    final_experience_min = updates.get("experience_min", existing_job.get("experience_min", 0))
+    final_experience_max = updates.get("experience_max", existing_job.get("experience_max"))
+    if final_experience_max is not None and final_experience_max < final_experience_min:
         raise ValueError("Invalid experience range")
 
+    final_salary_min = updates.get("salary_min", existing_job.get("salary_min"))
+    final_salary_max = updates.get("salary_max", existing_job.get("salary_max"))
     if (
-        "salary_min" in updates
-        and "salary_max" in updates
-        and updates["salary_min"] is not None
-        and updates["salary_max"] is not None
-        and updates["salary_max"] < updates["salary_min"]
+        final_salary_min is not None
+        and final_salary_max is not None
+        and final_salary_max < final_salary_min
     ):
         raise ValueError("Invalid salary range")
 
     updates["updated_at"] = datetime.now(timezone.utc)
 
-    result = get_job_collection().update_one(
-        {
-            "_id": ObjectId(job_id),
-            "recruiter_id": recruiter_id
-        },
-        {
-            "$set": updates
-        }
+    result = collection.update_one(
+        {"_id": oid, "recruiter_id": recruiter_id},
+        {"$set": updates},
     )
-
     if result.matched_count == 0:
         return None
 
-    job = get_job_collection().find_one({
-        "_id": ObjectId(job_id),
-        "recruiter_id": recruiter_id
-    })
-
-    return serialize_job(job)
+    updated_job = collection.find_one({"_id": oid, "recruiter_id": recruiter_id})
+    return serialize_job(updated_job)

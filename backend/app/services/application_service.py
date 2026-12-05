@@ -186,6 +186,8 @@ def update_application_status(
         return None
 
     allowed_statuses = [
+        "applied",
+        "under_review",
         "shortlisted",
         "rejected",
         "interview",

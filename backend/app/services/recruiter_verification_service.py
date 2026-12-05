@@ -4,8 +4,16 @@ from datetime import datetime, timezone
 import app.config.database as database_module
 
 
+ALLOWED_VERIFICATION_STATUSES = {
+    "verified",
+    "rejected",
+    "pending"
+}
+
+
 def get_recruiter_collection():
-    return database_module.database["recruiter_profiles"]
+    database = database_module.get_database()
+    return database["recruiter_profiles"]
 
 
 def get_pending_recruiters():
@@ -38,9 +46,24 @@ def update_recruiter_verification(
     verification_status,
     admin_notes=None
 ):
-    collection = get_recruiter_collection()
+    if verification_status not in ALLOWED_VERIFICATION_STATUSES:
+        raise ValueError("Invalid recruiter verification status")
 
-    result = collection.update_one(
+    database = database_module.get_database()
+
+    users_collection = database["users"]
+    recruiter_collection = database["recruiter_profiles"]
+
+    # Confirm that the target account exists and is a recruiter.
+    user = users_collection.find_one({
+        "_id": __import__("bson").ObjectId(user_id),
+        "role": "recruiter"
+    }) if __import__("bson").ObjectId.is_valid(user_id) else None
+
+    if not user:
+        return None
+
+    result = recruiter_collection.update_one(
         {"user_id": user_id},
         {
             "$set": {

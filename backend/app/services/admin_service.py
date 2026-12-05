@@ -4,7 +4,8 @@ from bson import ObjectId
 
 
 def get_user_collection():
-    return database_module.database["users"]
+    database = database_module.get_database()
+    return database["users"]
 
 
 def get_all_users():
@@ -14,7 +15,8 @@ def get_all_users():
         {},
         {
             "password": 0,
-            "password_hash": 0
+            "password_hash": 0,
+            "hashed_password": 0
         }
     ).sort("created_at", -1)
 
@@ -23,10 +25,11 @@ def get_all_users():
     for user in users:
         result.append({
             "id": str(user["_id"]),
-            "full_name": user.get("full_name"),
+            "full_name": user.get("full_name") or user.get("name"),
             "email": user.get("email"),
             "role": user.get("role", "candidate"),
-            "is_active": user.get("is_active", True)
+            "is_active": user.get("is_active", True),
+            "created_at": user.get("created_at")
         })
 
     return result
@@ -75,5 +78,11 @@ def get_platform_statistics():
         "total_users": users.count_documents({}),
         "total_candidates": candidate_count,
         "total_recruiters": recruiter_count,
-        "total_admins": admin_count
+        "total_admins": admin_count,
+        "active_users": users.count_documents({
+            "is_active": True
+        }),
+        "inactive_users": users.count_documents({
+            "is_active": False
+        })
     }

@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.utils.security import get_current_user
+
 from app.services.admin_service import (
     get_all_users,
     update_user_status,
@@ -21,10 +22,12 @@ def require_admin(current_user):
             detail="Admin access required"
         )
 
+    return current_user
+
 
 @router.get("/dashboard")
 def admin_dashboard(
-    current_user=Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     require_admin(current_user)
 
@@ -33,7 +36,7 @@ def admin_dashboard(
 
 @router.get("/users")
 def list_users(
-    current_user=Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     require_admin(current_user)
 
@@ -44,9 +47,15 @@ def list_users(
 def change_user_status(
     user_id: str,
     is_active: bool,
-    current_user=Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     require_admin(current_user)
+
+    if user_id == str(current_user["_id"]) and not is_active:
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot deactivate your own admin account"
+        )
 
     result = update_user_status(user_id, is_active)
 

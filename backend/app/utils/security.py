@@ -155,33 +155,30 @@ def require_role(required_role: str) -> Callable:
     return role_checker
 
 
+
 def require_verified_recruiter(
     current_user: dict = Depends(get_current_user)
-) -> dict:
-    """Allow only active, verified recruiter accounts."""
-
+):
     if current_user.get("role") != "recruiter":
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=403,
             detail="Recruiter access required"
         )
 
-    profile = database_module.get_database()[
-        "recruiter_profiles"
-    ].find_one({
+    database = database_module.get_database()
+
+    profile = database["recruiter_profiles"].find_one({
         "user_id": str(current_user["_id"])
     })
 
-    if (
-        not profile
-        or profile.get("verification_status") != "verified"
-    ):
+    if not profile or profile.get("verification_status") != "verified":
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Recruiter verification required"
+            status_code=403,
+            detail="Verified recruiter access required"
         )
 
     return current_user
+
 
 
 def verify_candidate_ownership(
