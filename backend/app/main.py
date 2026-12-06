@@ -34,7 +34,6 @@ from app.routes import (
     recruiter_verification
 )
 
-from app.routes.candidate import router as candidate_router
 from app.routes.health import router as health_router
 from app.routes.auth import router as auth_router
 from app.routes.profile import router as profile_router
@@ -81,7 +80,6 @@ app.add_middleware(
 
 
 # Register routers
-app.include_router(candidate_router)
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(profile_router)
