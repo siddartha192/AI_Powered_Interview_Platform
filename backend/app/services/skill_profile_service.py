@@ -1,20 +1,21 @@
+
 from datetime import datetime, timezone
 
-from app.config import database as database_module
+from bson import ObjectId
+
+from app.config.database import get_database
 
 
 def get_skill_profile_collection():
 
-    return database_module.database[
-        "candidate_skill_profiles"
-    ]
+    return get_database()["candidate_skill_profiles"]
 
 
 def build_candidate_skill_profile(user_id):
 
-    database = database_module.database
+    database = get_database()
 
-    # 1. Retrieve parsed resumes belonging to this candidate.
+    # 1. Retrieve parsed resumes for this candidate.
     parsed_resumes = database["parsed_resumes"].find({
         "user_id": user_id
     })
@@ -44,33 +45,39 @@ def build_candidate_skill_profile(user_id):
 
         skill = answer.get("skill")
 
-        # Older answer documents may not contain skill.
+        # Older answers may not contain a skill field.
         if not skill:
 
             session_id = answer.get("session_id")
 
-            session = database["interview_sessions"].find_one({
-                "user_id": user_id,
-                "_id": __import__("bson").ObjectId(session_id)
-            }) if session_id else None
+            session = None
+
+            if session_id and ObjectId.is_valid(session_id):
+
+                session = database["interview_sessions"].find_one({
+                    "_id": ObjectId(session_id),
+                    "user_id": user_id
+                })
 
             if session:
 
                 for question in session.get("questions", []):
 
-                    if question["question_id"] == answer["question_id"]:
+                    if (
+                        question.get("question_id")
+                        == answer.get("question_id")
+                    ):
 
-                        skill = question["skill"]
+                        skill = question.get("skill")
 
                         break
 
         if not skill:
             continue
 
-        score = answer.get(
-            "evaluation",
-            {}
-        ).get("score")
+        evaluation = answer.get("evaluation", {})
+
+        score = evaluation.get("score")
 
         if not isinstance(score, (int, float)):
             continue
@@ -81,7 +88,9 @@ def build_candidate_skill_profile(user_id):
         ).append(score)
 
     # 3. Combine resume and interview evidence.
-    all_skills = resume_skills.union(skill_scores.keys())
+    all_skills = resume_skills.union(
+        skill_scores.keys()
+    )
 
     skill_details = []
 
@@ -125,56 +134,39 @@ def build_candidate_skill_profile(user_id):
             all_interview_scores.append(average_score)
 
         skill_details.append({
-
             "skill_name": skill,
-
             "score": average_score,
-
             "level": level,
-
             "interview_count": len(scores),
-
             "resume_evidence": skill in resume_skills
-
         })
 
+    # 4. Calculate overall interview score.
     overall_score = (
 
         round(
-            sum(all_interview_scores) /
-            len(all_interview_scores),
+            sum(all_interview_scores)
+            / len(all_interview_scores),
             2
         )
 
         if all_interview_scores else None
-
     )
 
     profile = {
-
         "user_id": user_id,
-
         "skills": skill_details,
-
         "overall_score": overall_score,
-
         "strengths": strengths,
-
         "improvement_areas": improvement_areas,
-
         "updated_at": datetime.now(timezone.utc)
-
     }
 
-    # 4. Insert or update the candidate's profile.
+    # 5. Save or update the skill profile.
     get_skill_profile_collection().update_one(
-
         {"user_id": user_id},
-
         {"$set": profile},
-
         upsert=True
-
     )
 
     return profile
@@ -183,9 +175,7 @@ def build_candidate_skill_profile(user_id):
 def get_candidate_skill_profile(user_id):
 
     profile = get_skill_profile_collection().find_one({
-
         "user_id": user_id
-
     })
 
     if profile:

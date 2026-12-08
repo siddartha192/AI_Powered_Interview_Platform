@@ -1,13 +1,14 @@
 
 from datetime import datetime, timezone
 
+from bson import ObjectId
+
 import app.config.database as database_module
 
 
 ALLOWED_VERIFICATION_STATUSES = {
     "verified",
-    "rejected",
-    "pending"
+    "rejected"
 }
 
 
@@ -17,6 +18,7 @@ def get_recruiter_collection():
 
 
 def get_pending_recruiters():
+
     collection = get_recruiter_collection()
 
     recruiters = collection.find({
@@ -46,8 +48,12 @@ def update_recruiter_verification(
     verification_status,
     admin_notes=None
 ):
+
     if verification_status not in ALLOWED_VERIFICATION_STATUSES:
         raise ValueError("Invalid recruiter verification status")
+
+    if not ObjectId.is_valid(user_id):
+        return None
 
     database = database_module.get_database()
 
@@ -56,26 +62,28 @@ def update_recruiter_verification(
 
     # Confirm that the target account exists and is a recruiter.
     user = users_collection.find_one({
-        "_id": __import__("bson").ObjectId(user_id),
+        "_id": ObjectId(user_id),
         "role": "recruiter"
-    }) if __import__("bson").ObjectId.is_valid(user_id) else None
+    })
 
     if not user:
         return None
 
+    current_time = datetime.now(timezone.utc)
+
+    update_fields = {
+        "verification_status": verification_status,
+        "admin_notes": admin_notes,
+        "verified_at": (
+            current_time
+            if verification_status == "verified"
+            else None
+        )
+    }
+
     result = recruiter_collection.update_one(
         {"user_id": user_id},
-        {
-            "$set": {
-                "verification_status": verification_status,
-                "admin_notes": admin_notes,
-                "verified_at": (
-                    datetime.now(timezone.utc)
-                    if verification_status == "verified"
-                    else None
-                )
-            }
-        }
+        {"$set": update_fields}
     )
 
     if result.matched_count == 0:

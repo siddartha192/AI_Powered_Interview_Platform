@@ -4,14 +4,29 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
-import app.config.database as database_module
+from app.config.database import get_database
+
+
+ALLOWED_APPLICATION_STATUSES = {
+    "applied",
+    "under_review",
+    "shortlisted",
+    "rejected",
+    "interview_scheduled",
+    "hired"
+}
 
 
 def get_application_collection():
-    return database_module.get_database()["job_applications"]
+
+    return get_database()["job_applications"]
 
 
-def apply_for_job(candidate_id, request_data, recruiter_id):
+def apply_for_job(
+    candidate_id,
+    request_data,
+    recruiter_id
+):
 
     collection = get_application_collection()
 
@@ -21,6 +36,7 @@ def apply_for_job(candidate_id, request_data, recruiter_id):
     })
 
     if existing_application:
+
         raise ValueError(
             "You have already applied for this job"
         )
@@ -40,9 +56,11 @@ def apply_for_job(candidate_id, request_data, recruiter_id):
     }
 
     try:
+
         result = collection.insert_one(application)
 
     except DuplicateKeyError:
+
         raise ValueError(
             "You have already applied for this job"
         )
@@ -54,15 +72,15 @@ def serialize_application(application):
 
     return {
         "id": str(application["_id"]),
-        "candidate_id": application["candidate_id"],
+        "candidate_id": application.get("candidate_id"),
         "recruiter_id": application.get("recruiter_id"),
-        "job_id": application["job_id"],
-        "resume_id": application["resume_id"],
+        "job_id": application.get("job_id"),
+        "resume_id": application.get("resume_id"),
         "cover_letter": application.get("cover_letter"),
-        "status": application["status"],
+        "status": application.get("status", "applied"),
         "recruiter_notes": application.get("recruiter_notes"),
-        "applied_at": application["applied_at"],
-        "updated_at": application["updated_at"]
+        "applied_at": application.get("applied_at"),
+        "updated_at": application.get("updated_at")
     }
 
 
@@ -78,7 +96,10 @@ def get_candidate_applications(candidate_id):
     ]
 
 
-def get_recruiter_applications(job_id, recruiter_id):
+def get_recruiter_applications(
+    job_id,
+    recruiter_id
+):
 
     applications = get_application_collection().find({
         "job_id": job_id,
@@ -101,17 +122,20 @@ def update_application_status(
     if not ObjectId.is_valid(application_id):
         return False
 
-    allowed_statuses = [
-        "applied",
-        "under_review",
-        "shortlisted",
-        "rejected",
-        "interview_scheduled",
-        "hired"
-    ]
+    if status not in ALLOWED_APPLICATION_STATUSES:
 
-    if status not in allowed_statuses:
-        raise ValueError("Invalid application status")
+        raise ValueError(
+            "Invalid application status"
+        )
+
+    update_fields = {
+        "status": status,
+        "updated_at": datetime.now(timezone.utc)
+    }
+
+    # Preserve existing notes when no new notes are supplied.
+    if recruiter_notes is not None:
+        update_fields["recruiter_notes"] = recruiter_notes
 
     result = get_application_collection().update_one(
         {
@@ -119,11 +143,7 @@ def update_application_status(
             "recruiter_id": recruiter_id
         },
         {
-            "$set": {
-                "status": status,
-                "recruiter_notes": recruiter_notes,
-                "updated_at": datetime.now(timezone.utc)
-            }
+            "$set": update_fields
         }
     )
 

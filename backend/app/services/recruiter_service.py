@@ -1,66 +1,171 @@
+
+from pathlib import Path
 from datetime import datetime, timezone
+
 from bson import ObjectId
+from fastapi import HTTPException
 
-import app.config.database as database_module
-
-
-def get_recruiter_collection():
-    return database_module.database["recruiter_profiles"]
+from app.config.database import get_database
+from app.models.resume import serialize_resume
 
 
-def get_recruiter_profile(user_id):
-    return get_recruiter_collection().find_one({
-        "user_id": user_id
-    })
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+UPLOAD_DIR = BASE_DIR / "uploads" / "resumes"
+
+UPLOAD_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
 
 
-def create_or_update_recruiter_profile(user_id, profile_data):
+def get_resume_collection():
 
-    collection = get_recruiter_collection()
+    db = get_database()
 
-    existing_profile = collection.find_one({
-        "user_id": user_id
-    })
+    return db["resumes"]
 
-    profile_data = profile_data.model_dump(mode="json")
 
-    profile_data["updated_at"] = datetime.now(timezone.utc)
+def save_resume(
+    user_id: str,
+    original_filename: str,
+    file_type: str,
+    file_size: int,
+    file_content: bytes
+):
 
-    if existing_profile:
-        collection.update_one(
-            {"user_id": user_id},
-            {"$set": profile_data}
+    collection = get_resume_collection()
+
+    resume_id = ObjectId()
+
+    safe_filename = f"{resume_id}.{file_type}"
+
+    file_path = UPLOAD_DIR / safe_filename
+
+    resume = {
+        "_id": resume_id,
+        "user_id": user_id,
+        "filename": safe_filename,
+        "original_filename": original_filename,
+        "file_path": str(file_path),
+        "file_type": file_type,
+        "file_size": file_size,
+        "uploaded_at": datetime.now(timezone.utc)
+    }
+
+    try:
+
+        with open(file_path, "wb") as file:
+            file.write(file_content)
+
+        collection.insert_one(resume)
+
+        return serialize_resume(resume)
+
+    except Exception:
+
+        if file_path.exists():
+            file_path.unlink()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to save resume"
         )
 
-        return str(existing_profile["_id"])
 
-    profile_data["user_id"] = user_id
-    profile_data["verification_status"] = "pending"
-    profile_data["created_at"] = datetime.now(timezone.utc)
+def get_user_resumes(user_id: str):
 
-    result = collection.insert_one(profile_data)
+    collection = get_resume_collection()
 
-    return str(result.inserted_id)
+    resumes = collection.find({
+        "user_id": user_id
+    }).sort("uploaded_at", -1)
+
+    return [
+        serialize_resume(resume)
+        for resume in resumes
+    ]
 
 
-def serialize_recruiter_profile(profile):
+def get_resume_by_id(
+    resume_id: str,
+    user_id: str
+):
 
-    if not profile:
-        return None
+    if not ObjectId.is_valid(resume_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid resume ID"
+        )
+
+    collection = get_resume_collection()
+
+    resume = collection.find_one({
+        "_id": ObjectId(resume_id),
+        "user_id": user_id
+    })
+
+    if resume is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Resume not found"
+        )
+
+    return resume
+
+
+def delete_resume(
+    resume_id: str,
+    user_id: str
+):
+
+    collection = get_resume_collection()
+
+    resume = get_resume_by_id(
+        resume_id,
+        user_id
+    )
+
+    file_path = Path(resume["file_path"])
+
+    # Delete the database record first.
+    result = collection.delete_one({
+        "_id": ObjectId(resume_id),
+        "user_id": user_id
+    })
+
+    if result.deleted_count == 0:
+        raise HTTPException(
+            status_code=404,
+            detail="Resume not found"
+        )
+
+    # Remove the stored file after database deletion.
+    try:
+
+        if file_path.is_file():
+            file_path.unlink()
+
+    except OSError:
+        # Database deletion succeeded; report file cleanup separately.
+        raise HTTPException(
+            status_code=500,
+            detail="Resume record deleted, but stored file cleanup failed"
+        )
 
     return {
-        "id": str(profile["_id"]),
-        "user_id": profile["user_id"],
-        "full_name": profile["full_name"],
-        "company_name": profile["company_name"],
-        "designation": profile["designation"],
-        "company_website": profile.get("company_website"),
-        "company_description": profile.get(
-            "company_description"
-        ),
-        "location": profile.get("location"),
-        "contact_email": profile.get("contact_email"),
-        "verification_status": profile.get(
-            "verification_status", "pending"
-        )
+        "message": "Resume deleted successfully",
+        "resume_id": resume_id
     }
+
+
+def get_all_user_resumes(user_id: str):
+
+    collection = get_resume_collection()
+
+    return [
+        serialize_resume(resume)
+        for resume in collection.find({
+            "user_id": user_id
+        })
+    ]
