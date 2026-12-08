@@ -184,11 +184,11 @@ def create_database_indexes():
         unique=True
     )
 
-    database["jobs"].create_index(
+    database["jobs_posts"].create_index(
         [("status", 1), ("created_at", -1)]
     )
 
-    database["jobs"].create_index(
+    database["jobs_posts"].create_index(
         [("recruiter_id", 1), ("created_at", -1)]
     )
 
