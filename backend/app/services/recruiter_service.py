@@ -1,171 +1,103 @@
 
-from pathlib import Path
 from datetime import datetime, timezone
 
-from bson import ObjectId
-from fastapi import HTTPException
-
 from app.config.database import get_database
-from app.models.resume import serialize_resume
 
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-
-UPLOAD_DIR = BASE_DIR / "uploads" / "resumes"
-
-UPLOAD_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+def get_recruiter_collection():
+    return get_database()["recruiter_profiles"]
 
 
-def get_resume_collection():
-
-    db = get_database()
-
-    return db["resumes"]
-
-
-def save_resume(
-    user_id: str,
-    original_filename: str,
-    file_type: str,
-    file_size: int,
-    file_content: bytes
-):
-
-    collection = get_resume_collection()
-
-    resume_id = ObjectId()
-
-    safe_filename = f"{resume_id}.{file_type}"
-
-    file_path = UPLOAD_DIR / safe_filename
-
-    resume = {
-        "_id": resume_id,
-        "user_id": user_id,
-        "filename": safe_filename,
-        "original_filename": original_filename,
-        "file_path": str(file_path),
-        "file_type": file_type,
-        "file_size": file_size,
-        "uploaded_at": datetime.now(timezone.utc)
-    }
-
-    try:
-
-        with open(file_path, "wb") as file:
-            file.write(file_content)
-
-        collection.insert_one(resume)
-
-        return serialize_resume(resume)
-
-    except Exception:
-
-        if file_path.exists():
-            file_path.unlink()
-
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to save resume"
-        )
-
-
-def get_user_resumes(user_id: str):
-
-    collection = get_resume_collection()
-
-    resumes = collection.find({
-        "user_id": user_id
-    }).sort("uploaded_at", -1)
-
-    return [
-        serialize_resume(resume)
-        for resume in resumes
-    ]
-
-
-def get_resume_by_id(
-    resume_id: str,
-    user_id: str
-):
-
-    if not ObjectId.is_valid(resume_id):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid resume ID"
-        )
-
-    collection = get_resume_collection()
-
-    resume = collection.find_one({
-        "_id": ObjectId(resume_id),
-        "user_id": user_id
-    })
-
-    if resume is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Resume not found"
-        )
-
-    return resume
-
-
-def delete_resume(
-    resume_id: str,
-    user_id: str
-):
-
-    collection = get_resume_collection()
-
-    resume = get_resume_by_id(
-        resume_id,
-        user_id
-    )
-
-    file_path = Path(resume["file_path"])
-
-    # Delete the database record first.
-    result = collection.delete_one({
-        "_id": ObjectId(resume_id),
-        "user_id": user_id
-    })
-
-    if result.deleted_count == 0:
-        raise HTTPException(
-            status_code=404,
-            detail="Resume not found"
-        )
-
-    # Remove the stored file after database deletion.
-    try:
-
-        if file_path.is_file():
-            file_path.unlink()
-
-    except OSError:
-        # Database deletion succeeded; report file cleanup separately.
-        raise HTTPException(
-            status_code=500,
-            detail="Resume record deleted, but stored file cleanup failed"
-        )
+def serialize_recruiter(profile):
+    if profile is None:
+        return None
 
     return {
-        "message": "Resume deleted successfully",
-        "resume_id": resume_id
+        "id": str(profile["_id"]),
+        "user_id": str(profile["user_id"]),
+        "full_name": profile.get("full_name", ""),
+        "company_name": profile.get("company_name", ""),
+        "designation": profile.get("designation", ""),
+        "company_website": profile.get("company_website"),
+        "company_description": profile.get("company_description"),
+        "location": profile.get("location"),
+        "contact_email": profile.get("contact_email"),
+        "verification_status": profile.get(
+            "verification_status", "pending"
+        )
     }
 
 
-def get_all_user_resumes(user_id: str):
+def create_recruiter_profile(user_id: str, profile_data):
+    collection = get_recruiter_collection()
 
-    collection = get_resume_collection()
+    existing = collection.find_one({"user_id": user_id})
 
-    return [
-        serialize_resume(resume)
-        for resume in collection.find({
-            "user_id": user_id
-        })
-    ]
+    if existing:
+        return serialize_recruiter(existing)
+
+    profile = {
+        "user_id": user_id,
+        "full_name": profile_data.full_name,
+        "company_name": profile_data.company_name,
+        "designation": profile_data.designation,
+        "company_website": (
+            str(profile_data.company_website)
+            if profile_data.company_website else None
+        ),
+        "company_description": profile_data.company_description,
+        "location": profile_data.location,
+        "contact_email": profile_data.contact_email,
+        "verification_status": "pending",
+        "admin_notes": None,
+        "created_at": datetime.now(timezone.utc),
+        "verified_at": None
+    }
+
+    result = collection.insert_one(profile)
+    profile["_id"] = result.inserted_id
+
+    return serialize_recruiter(profile)
+
+
+def get_recruiter_profile(user_id: str):
+    profile = get_recruiter_collection().find_one({
+        "user_id": user_id
+    })
+
+    return serialize_recruiter(profile)
+
+
+def update_recruiter_profile(user_id: str, profile_data):
+    collection = get_recruiter_collection()
+
+    existing = collection.find_one({"user_id": user_id})
+
+    if not existing:
+        return None
+
+    update_fields = {
+        "full_name": profile_data.full_name,
+        "company_name": profile_data.company_name,
+        "designation": profile_data.designation,
+        "company_website": (
+            str(profile_data.company_website)
+            if profile_data.company_website else None
+        ),
+        "company_description": profile_data.company_description,
+        "location": profile_data.location,
+        "contact_email": profile_data.contact_email
+    }
+
+    # Any profile change requires fresh admin verification.
+    update_fields["verification_status"] = "pending"
+    update_fields["verified_at"] = None
+
+    collection.update_one(
+        {"user_id": user_id},
+        {"$set": update_fields}
+    )
+
+    updated = collection.find_one({"user_id": user_id})
+
+    return serialize_recruiter(updated)

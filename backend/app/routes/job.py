@@ -1,6 +1,11 @@
+
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.utils.security import get_current_user
+from app.utils.security import (
+    get_current_user,
+    require_verified_recruiter
+)
+
 from app.schemas.job import JobCreate, JobUpdate
 
 from app.services.recruiter_service import get_recruiter_profile
@@ -14,46 +19,25 @@ from app.services.job_service import (
     serialize_job
 )
 
+
 router = APIRouter(
     prefix="/jobs",
     tags=["Job Management"]
 )
 
 
-def verify_active_recruiter(current_user):
-
-    if current_user.get("role") != "recruiter":
-        raise HTTPException(
-            status_code=403,
-            detail="Recruiter access required"
-        )
-
-    profile = get_recruiter_profile(
-        str(current_user["_id"])
-    )
+@router.post("/")
+def create_new_job(
+    request: JobCreate,
+    current_user: dict = Depends(require_verified_recruiter)
+):
+    profile = get_recruiter_profile(str(current_user["_id"]))
 
     if not profile:
         raise HTTPException(
             status_code=403,
             detail="Complete recruiter profile first"
         )
-
-    if profile.get("verification_status") != "verified":
-        raise HTTPException(
-            status_code=403,
-            detail="Recruiter verification is pending"
-        )
-
-    return profile
-
-
-@router.post("/")
-def create_new_job(
-    request: JobCreate,
-    current_user: dict = Depends(get_current_user)
-):
-
-    profile = verify_active_recruiter(current_user)
 
     if (
         request.experience_max is not None
@@ -95,14 +79,9 @@ def list_open_jobs(
 
 @router.get("/my")
 def list_my_jobs(
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_verified_recruiter)
 ):
-
-    verify_active_recruiter(current_user)
-
-    return get_recruiter_jobs(
-        str(current_user["_id"])
-    )
+    return get_recruiter_jobs(str(current_user["_id"]))
 
 
 @router.get("/{job_id}")
@@ -110,7 +89,6 @@ def read_job(
     job_id: str,
     current_user: dict = Depends(get_current_user)
 ):
-
     job = get_job_by_id(job_id)
 
     if not job:
@@ -126,18 +104,14 @@ def read_job(
 def edit_job(
     job_id: str,
     request: JobUpdate,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_verified_recruiter)
 ):
-
-    verify_active_recruiter(current_user)
-
     try:
         updated = update_job(
             job_id,
             str(current_user["_id"]),
             request
         )
-
     except ValueError as error:
         raise HTTPException(
             status_code=400,
