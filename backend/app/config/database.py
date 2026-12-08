@@ -221,4 +221,12 @@ def create_database_indexes():
         [("user_id", 1), ("created_at", -1)]
     )
 
+    database["notifications"].create_index(
+        [("user_id", 1), ("created_at", -1)]
+    )
+
+    database["notifications"].create_index(
+        [("user_id", 1), ("is_read", 1)]
+    )
+
     print("Database indexes created successfully!")

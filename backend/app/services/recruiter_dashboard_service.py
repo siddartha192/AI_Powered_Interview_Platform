@@ -1,15 +1,15 @@
 
-import app.config.database as database_module
+from app.config.database import get_database
 
 
-def get_recruiter_dashboard(recruiter_id):
+def get_recruiter_dashboard(recruiter_id: str):
 
-    database = database_module.get_database()
+    database = get_database()
 
     jobs_collection = database["job_posts"]
     applications_collection = database["job_applications"]
 
-    # Find jobs belonging to this recruiter.
+    # Get jobs belonging to this recruiter
     recruiter_jobs = list(
         jobs_collection.find(
             {"recruiter_id": recruiter_id},
@@ -24,6 +24,7 @@ def get_recruiter_dashboard(recruiter_id):
 
     total_jobs = len(job_ids)
 
+    # Job statistics
     open_jobs = jobs_collection.count_documents({
         "recruiter_id": recruiter_id,
         "status": "open"
@@ -34,6 +35,7 @@ def get_recruiter_dashboard(recruiter_id):
         "status": "closed"
     })
 
+    # Application status statistics
     status_counts = {
         "applied": 0,
         "under_review": 0,
@@ -48,9 +50,10 @@ def get_recruiter_dashboard(recruiter_id):
 
     if job_ids:
 
+        # Job ownership is sufficient to identify this recruiter's
+        # applications, including older records without recruiter_id.
         application_filter = {
-            "job_id": {"$in": job_ids},
-            "recruiter_id": recruiter_id
+            "job_id": {"$in": job_ids}
         }
 
         total_applications = applications_collection.count_documents(
@@ -72,8 +75,11 @@ def get_recruiter_dashboard(recruiter_id):
         )
 
         for item in status_results:
-            if item["_id"] in status_counts:
-                status_counts[item["_id"]] = item["count"]
+
+            status = item["_id"]
+
+            if status in status_counts:
+                status_counts[status] = item["count"]
 
         latest = applications_collection.find(
             application_filter
@@ -83,10 +89,10 @@ def get_recruiter_dashboard(recruiter_id):
 
             recent_applications.append({
                 "application_id": str(application["_id"]),
-                "candidate_id": application["candidate_id"],
-                "job_id": application["job_id"],
-                "status": application["status"],
-                "applied_at": application["applied_at"]
+                "candidate_id": application.get("candidate_id"),
+                "job_id": application.get("job_id"),
+                "status": application.get("status", "applied"),
+                "applied_at": application.get("applied_at")
             })
 
     return {
