@@ -45,6 +45,12 @@ def parse_uploaded_resume(
         user_id
     )
 
+    if not resume:
+        raise HTTPException(
+            status_code=404,
+            detail="Resume not found or you do not have access to it"
+    )
+
     file_path = Path(resume["file_path"])
 
     if not file_path.is_file():

@@ -1,3 +1,4 @@
+
 from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
 
@@ -9,7 +10,6 @@ class InterviewCreate(BaseModel):
 
 
 class InterviewSessionRequest(BaseModel):
-
     job_title: str = Field(
         min_length=2,
         max_length=100
@@ -39,9 +39,14 @@ class InterviewSessionRequest(BaseModel):
 
     resume_id: Optional[str] = None
 
+    max_adaptive_questions: int = Field(
+        default=3,
+        ge=0,
+        le=3
+    )
+
 
 class InterviewQuestionResponse(BaseModel):
-
     question_id: str
     question: str
     skill: str
@@ -50,7 +55,6 @@ class InterviewQuestionResponse(BaseModel):
 
 
 class InterviewAnswerRequest(BaseModel):
-
     question_id: str = Field(
         min_length=1
     )
@@ -58,10 +62,4 @@ class InterviewAnswerRequest(BaseModel):
     answer_text: str = Field(
         min_length=1,
         max_length=10000
-    )
-
-    max_adaptive_questions: int = Field(
-        default=3,
-        ge=0,
-        le=3
     )

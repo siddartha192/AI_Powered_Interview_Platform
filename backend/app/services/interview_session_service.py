@@ -15,45 +15,49 @@ from app.services.ai_question_service import (
 
 
 def get_session_collection():
-
     return get_database()["interview_sessions"]
 
 
-def get_parsed_resume_skills(
-    resume_id,
-    user_id
-):
+def get_parsed_resume_skills(resume_id, user_id):
 
-    if not ObjectId.is_valid(resume_id):
+    if not resume_id or not ObjectId.is_valid(resume_id):
         return []
 
     database = get_database()
 
-    parsed_collection = database["parsed_resumes"]
-
-    parsed_resume = parsed_collection.find_one({
-        "resume_id": resume_id,
-        "user_id": user_id
+    parsed_resume = database["parsed_resumes"].find_one({
+        "resume_id": str(resume_id),
+        "user_id": str(user_id)
     })
 
     if not parsed_resume:
         return []
 
-    information = parsed_resume.get("information", {})
+    information = parsed_resume.get("information") or {}
 
-    return information.get("skills", [])
+    skills = information.get("skills") or []
+
+    return [
+        skill.strip()
+        for skill in skills
+        if isinstance(skill, str) and skill.strip()
+    ]
 
 
-def create_interview_session(
-    user,
-    request_data
-):
+def create_interview_session(user, request_data):
 
     user_id = str(user["_id"])
 
-    skills = list(request_data.skills)
+    # 1. Get skills supplied in the interview request.
+    skills = list(request_data.skills or [])
 
-    # 1. Retrieve skills from the selected parsed resume.
+    skills = [
+        skill.strip()
+        for skill in skills
+        if isinstance(skill, str) and skill.strip()
+    ]
+
+    # 2. Retrieve skills from the selected parsed resume.
     if request_data.resume_id:
 
         resume_skills = get_parsed_resume_skills(
@@ -61,9 +65,9 @@ def create_interview_session(
             user_id
         )
 
-        skills = list(set(skills + resume_skills))
+        skills = list(dict.fromkeys(skills + resume_skills))
 
-    # 2. Generate questions using AI.
+    # 3. Generate questions using AI.
     questions = generate_dynamic_questions(
         job_title=request_data.job_title,
         skills=skills,
@@ -72,7 +76,7 @@ def create_interview_session(
         number_of_questions=request_data.number_of_questions
     )
 
-    # 3. Fall back to the question bank.
+    # 4. Fall back to the existing question bank.
     if not questions:
 
         questions = generate_questions(
@@ -88,10 +92,15 @@ def create_interview_session(
             "Unable to generate interview questions"
         )
 
-    # 4. Add unique IDs to every question.
+    # 5. Prepare question fields.
     for question in questions:
 
         question["question_id"] = str(ObjectId())
+
+        question.setdefault(
+            "skill",
+            skills[0] if skills else request_data.job_title
+        )
 
         question.setdefault(
             "category",
@@ -103,11 +112,15 @@ def create_interview_session(
             request_data.difficulty
         )
 
-    # 5. Create exactly one interview session.
+        question.setdefault("expected_topics", [])
+        question.setdefault("is_adaptive", False)
+
+    # 6. Create exactly one interview session.
     current_time = datetime.now(timezone.utc)
 
     session = {
         "user_id": user_id,
+        "resume_id": request_data.resume_id,
         "job_title": request_data.job_title,
         "interview_type": request_data.interview_type,
         "difficulty": request_data.difficulty,
@@ -129,7 +142,7 @@ def create_interview_session(
 def get_user_sessions(user_id):
 
     sessions = get_session_collection().find({
-        "user_id": user_id
+        "user_id": str(user_id)
     }).sort("created_at", -1)
 
     result = []
@@ -143,21 +156,17 @@ def get_user_sessions(user_id):
     return result
 
 
-def get_user_session(
-    session_id,
-    user_id
-):
+def get_user_session(session_id, user_id):
 
     if not ObjectId.is_valid(session_id):
         return None
 
     session = get_session_collection().find_one({
         "_id": ObjectId(session_id),
-        "user_id": user_id
+        "user_id": str(user_id)
     })
 
     if session:
-
         session["_id"] = str(session["_id"])
 
     return session

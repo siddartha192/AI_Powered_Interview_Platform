@@ -32,7 +32,8 @@ from app.routes import (
     notification,
     admin,
     recruiter_verification,
-    admin_recruiter
+    admin_recruiter,
+    company_roadmap
 )
 
 from app.routes.health import router as health_router
@@ -114,6 +115,8 @@ app.include_router(admin.router)
 app.include_router(recruiter_verification.router)
 
 app.include_router(admin_recruiter.router)
+
+app.include_router(company_roadmap.router)
 
 
 # Root endpoint

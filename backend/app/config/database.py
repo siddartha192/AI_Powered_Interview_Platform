@@ -229,4 +229,27 @@ def create_database_indexes():
         [("user_id", 1), ("is_read", 1)]
     )
 
+
+    # Company roadmap indexes
+    db["company_roadmaps"].create_index(
+        [("company_name", 1), ("role_title", 1)]
+    )
+
+    db["company_roadmaps"].create_index(
+        [("is_active", 1), ("created_at", -1)]
+    )
+
+    # Candidate roadmap progress indexes
+    db["candidate_roadmap_progress"].create_index(
+        [
+            ("user_id", 1),
+            ("roadmap_id", 1),
+            ("topic_id", 1)
+        ],
+        unique=True
+    )
+
+    db["candidate_roadmap_progress"].create_index(
+        [("user_id", 1), ("roadmap_id", 1)]
+    )
     print("Database indexes created successfully!")

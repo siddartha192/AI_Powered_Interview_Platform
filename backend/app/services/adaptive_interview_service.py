@@ -1,9 +1,11 @@
+
 from bson import ObjectId
 
-from app.config import database as database_module
+from app.config.database import get_database
 
 from app.services.llm_service import generate_ai_json
 from app.services.interview_question_service import generate_questions
+
 
 def generate_follow_up_question(
     job_title,
@@ -57,39 +59,41 @@ def generate_follow_up_question(
 
     result = generate_ai_json(prompt)
 
-    if not isinstance(result, dict):
-        return None
+    if isinstance(result, dict):
 
-    question = result.get("question")
-    skill = result.get("skill")
-    topics = result.get("expected_topics")
+        question_text = result.get("question")
+        skill = result.get("skill")
+        topics = result.get("expected_topics")
 
-    if (
-        not isinstance(question, str)
-        or not question.strip()
-        or not isinstance(skill, str)
-        or not skill.strip()
-        or not isinstance(topics, list)
-    ):
-        return None
+        if (
+            isinstance(question_text, str)
+            and question_text.strip()
+            and isinstance(skill, str)
+            and skill.strip()
+            and isinstance(topics, list)
+        ):
 
-    topics = [
-        topic.strip()
-        for topic in topics
-        if isinstance(topic, str) and topic.strip()
-    ]
+            topics = [
+                topic.strip()
+                for topic in topics
+                if isinstance(topic, str) and topic.strip()
+            ]
 
-    if topics and question.strip().lower() != previous_question.strip().lower():
+            if (
+                topics
+                and question_text.strip().lower()
+                != previous_question.strip().lower()
+            ):
 
-        return {
-            "question_id": str(ObjectId()),
-            "question": question.strip(),
-            "skill": skill.strip(),
-            "category": "technical",
-            "difficulty": difficulty,
-            "expected_topics": topics,
-                "is_adaptive": True
-        }
+                return {
+                    "question_id": str(ObjectId()),
+                    "question": question_text.strip(),
+                    "skill": skill.strip(),
+                    "category": "technical",
+                    "difficulty": difficulty,
+                    "expected_topics": topics,
+                    "is_adaptive": True
+                }
 
     # Fallback to the existing question bank.
     fallback_questions = generate_questions(
@@ -104,9 +108,17 @@ def generate_follow_up_question(
 
     fallback = fallback_questions[0]
 
-    if fallback["question"].strip().lower() == previous_question.strip().lower():
+    if (
+        fallback.get("question", "").strip().lower()
+        == previous_question.strip().lower()
+    ):
         return None
 
+    fallback["question_id"] = str(ObjectId())
+    fallback.setdefault("skill", weak_skill)
+    fallback.setdefault("category", "technical")
+    fallback.setdefault("difficulty", difficulty)
+    fallback.setdefault("expected_topics", [])
     fallback["is_adaptive"] = True
 
     return fallback
@@ -118,35 +130,50 @@ def add_adaptive_question(
     question
 ):
 
-    database = database_module.database
-
     if not ObjectId.is_valid(session_id):
         return False
 
-    session = database["interview_sessions"].find_one({
+    if not question or not question.get("question_id"):
+        return False
+
+    database = get_database()
+
+    sessions = database["interview_sessions"]
+
+    session = sessions.find_one({
         "_id": ObjectId(session_id),
-        "user_id": user_id
+        "user_id": str(user_id)
     })
 
     if not session:
         return False
 
-    if session.get("status") == "completed":
+    if session.get("status") != "in_progress":
         return False
 
     maximum = session.get("max_adaptive_questions", 3)
 
-    added = session.get("adaptive_questions_added", 0)
+    try:
+        maximum = max(0, int(maximum))
+    except (TypeError, ValueError):
+        maximum = 3
 
-    if added >= maximum:
+    if maximum == 0:
         return False
 
-    result = database["interview_sessions"].update_one(
+    # Atomic update prevents concurrent requests from
+    # exceeding the maximum adaptive-question count.
+    result = sessions.update_one(
         {
             "_id": ObjectId(session_id),
-            "user_id": user_id,
+            "user_id": str(user_id),
             "status": "in_progress",
-            "adaptive_questions_added": added
+            "adaptive_questions_added": {
+                "$lt": maximum
+            },
+            "questions.question_id": {
+                "$ne": question["question_id"]
+            }
         },
         {
             "$push": {
