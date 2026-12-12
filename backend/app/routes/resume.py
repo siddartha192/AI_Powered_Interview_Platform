@@ -68,13 +68,13 @@ async def upload_resume(
     
     file_type = ALLOWED_EXTENSIONS[extension]
 
-    if file_type == "pdf" and not content.startswith(b"%5PDF-"):
+    if file_type == "pdf" and not content.startswith(b"%PDF-"):
         raise HTTPException(
             status_code=400,
             detail="Invalid pdf file"
         )
 
-    if file_type == "docx" and not content.startswith(b"PK-"):
+    if file_type == "docx" and not content.startswith(b"PK\x03\x04"):
          raise HTTPException(
                     status_code=400,
                     detail="Invalid pdf file"
@@ -126,7 +126,7 @@ def download_resume(
 
     return FileResponse(
         path=file_path,
-        filename = resume["original-filename"]
+        filename = resume["original_filename"]
     )
 
 
