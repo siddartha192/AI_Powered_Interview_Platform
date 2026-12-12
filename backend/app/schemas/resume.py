@@ -1,7 +1,9 @@
 from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
 
+
 class ResumeResponse(BaseModel):
+
     id: str = Field(alias="_id")
 
     user_id: str

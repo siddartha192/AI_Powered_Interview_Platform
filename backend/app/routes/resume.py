@@ -1,8 +1,9 @@
+
 from pathlib import Path
 
 from bson import ObjectId
 
-from fastapi import(
+from fastapi import (
     APIRouter,
     Depends,
     UploadFile,
@@ -13,7 +14,9 @@ from fastapi import(
 from fastapi.responses import FileResponse
 
 from app.utils.security import get_current_user
+
 from app.schemas.resume import ResumeResponse
+
 from app.services.resume_service import (
     save_resume,
     get_user_resumes,
@@ -21,9 +24,10 @@ from app.services.resume_service import (
     delete_resume
 )
 
+
 router = APIRouter(
     prefix="/resumes",
-    tags=["Resume Managemant"]
+    tags=["Resume Management"]
 )
 
 MAX_FILE_SIZE = 5 * 1024 * 1024
@@ -32,6 +36,7 @@ ALLOWED_EXTENSIONS = {
     ".pdf": "pdf",
     ".docx": "docx"
 }
+
 
 @router.post(
     "/upload",
@@ -42,17 +47,16 @@ async def upload_resume(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user)
 ):
+
     extension = Path(file.filename or "").suffix.lower()
 
     if extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail="Only pdf and docx are allowed"
+            detail="Only PDF and DOCX files are allowed"
         )
 
-    content = await file.read(
-        MAX_FILE_SIZE + 1
-    )
+    content = await file.read(MAX_FILE_SIZE + 1)
 
     if not content:
         raise HTTPException(
@@ -65,50 +69,58 @@ async def upload_resume(
             status_code=413,
             detail="File size must not exceed 5MB"
         )
-    
+
     file_type = ALLOWED_EXTENSIONS[extension]
 
+    # Validate actual file signature
     if file_type == "pdf" and not content.startswith(b"%PDF-"):
         raise HTTPException(
             status_code=400,
-            detail="Invalid pdf file"
+            detail="Invalid PDF file"
         )
 
     if file_type == "docx" and not content.startswith(b"PK\x03\x04"):
-         raise HTTPException(
-                    status_code=400,
-                    detail="Invalid pdf file"
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid DOCX file"
         )
 
     user_id = str(current_user["_id"])
+
     return save_resume(
         user_id=user_id,
         original_filename=Path(file.filename).name,
-        file_type= file_type,
-        file_size= len(content),
+        file_type=file_type,
+        file_size=len(content),
         file_content=content
     )
 
+
 @router.get(
     "/my_resumes",
-    response_model = list[ResumeResponse]
+    response_model=list[ResumeResponse]
 )
 def get_my_resumes(
     current_user: dict = Depends(get_current_user)
 ):
+
     user_id = str(current_user["_id"])
+
     return get_user_resumes(user_id)
+
 
 @router.get("/{resume_id}/download")
 def download_resume(
     resume_id: str,
     current_user: dict = Depends(get_current_user)
 ):
+
     if not ObjectId.is_valid(resume_id):
         raise HTTPException(
-            status_code= 400,
+            status_code=400,
             detail="Invalid resume ID"
         )
+
     user_id = str(current_user["_id"])
 
     resume = get_resume_by_id(
@@ -120,13 +132,13 @@ def download_resume(
 
     if not file_path.is_file():
         raise HTTPException(
-            status_code = 404,
+            status_code=404,
             detail="Resume file not found"
         )
 
     return FileResponse(
         path=file_path,
-        filename = resume["original_filename"]
+        filename=resume["original_filename"]
     )
 
 
@@ -148,4 +160,3 @@ def remove_resume(
         resume_id,
         user_id
     )
-
