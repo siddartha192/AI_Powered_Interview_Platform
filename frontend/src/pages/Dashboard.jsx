@@ -29,6 +29,7 @@ const modules = [
       "Practice programming problems and evaluate your solutions.",
     action: "Practice Coding",
     color: "green",
+    path: "/coding-practice",
   },
   {
     icon: "🧭",

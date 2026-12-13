@@ -33,6 +33,7 @@ function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/interview" element={<Interview />} />
             <Route path="/resumes" element={<Resume />} />
+            <Route path="/coding-practice" element={<CodingPractice />} />
           </Route>
         </Route>
 
