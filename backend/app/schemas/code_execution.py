@@ -1,16 +1,29 @@
-from pydantic import BaseModel, Field
-from typing import Optional
 
+from pydantic import BaseModel, Field
 
 class CodeExecutionRequest(BaseModel):
     question_id: str
-    language: str
-    source_code: str = Field(min_length=1)
 
+    language: str = Field(
+        ...,
+        min_length=1,
+        max_length=20
+    )
+
+    source_code: str = Field(
+        ...,
+        min_length=1,
+        max_length=50000
+    )
+
+    stdin: str = Field(
+        default="",
+        max_length=10000
+    )
 
 class CodeExecutionResponse(BaseModel):
     status: str
-    output: Optional[str] = None
-    error: Optional[str] = None
-    execution_time_ms: Optional[float] = None
-    memory_kb: Optional[float] = None
+    output: str = ""
+    error: str = ""
+    execution_time_ms: float = 0
+    memory_kb: float = 0
