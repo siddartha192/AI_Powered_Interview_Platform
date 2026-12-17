@@ -1,3 +1,4 @@
+
 import {
   BrowserRouter,
   Routes,
@@ -7,17 +8,15 @@ import {
 
 import Dashboard from "./pages/Dashboard";
 import Interview from "./pages/Interview";
-
-
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import Resume from "./pages/Resume";
+import CodingPractice from "./pages/CodingPractice";
 
 import ProtectedRoute from "./components/ProtectedRoute";
 import MainLayout from "./layouts/MainLayout";
 
 import "./App.css";
-
-import Resume from "./pages/Resume";
 
 function App() {
   return (
