@@ -2,9 +2,43 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
+const BLOCKED_DOMAINS = new Set([
+  "example.com",
+  "example.org",
+  "example.net",
+  "test.com",
+  "localhost",
+  "invalid",
+]);
+
+const BLOCKED_TLDS = new Set([
+  "example",
+  "test",
+  "invalid",
+  "localhost",
+  "local",
+]);
+
+function getBlockedEmailReason(rawEmail) {
+  const normalized = rawEmail.trim().toLowerCase();
+  const atIndex = normalized.lastIndexOf("@");
+
+  if (atIndex <= 0 || atIndex === normalized.length - 1) {
+    return "Enter a valid email address.";
+  }
+
+  const domain = normalized.slice(atIndex + 1);
+  const tld = domain.split(".").pop();
+
+  if (BLOCKED_DOMAINS.has(domain) || BLOCKED_TLDS.has(tld)) {
+    return "Reserved or example email domains are not allowed. Use an accessible email address.";
+  }
+
+  return "";
+}
+
 function Login() {
   const navigate = useNavigate();
-
   const { login, loading } = useAuth();
 
   const [email, setEmail] = useState("");
@@ -15,8 +49,16 @@ function Login() {
     e.preventDefault();
     setError("");
 
+    const normalizedEmail = email.trim().toLowerCase();
+    const emailError = getBlockedEmailReason(normalizedEmail);
+
+    if (emailError) {
+      setError(emailError);
+      return;
+    }
+
     try {
-      const data = await login(email, password);
+      const data = await login(normalizedEmail, password);
 
       // Redirect according to the authenticated role.
       if (data.user.role === "admin") {
@@ -26,11 +68,10 @@ function Login() {
       } else {
         navigate("/");
       }
-
     } catch (err) {
       setError(
         err.response?.data?.detail ||
-        "Login failed. Please check your credentials."
+          "Login failed. Please check your credentials."
       );
     }
   };
@@ -44,17 +85,15 @@ function Login() {
         {error && <p className="auth-error">{error}</p>}
 
         <label>Email</label>
-
         <input
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="Enter your email"
+          placeholder="you@domain.com"
           required
         />
 
         <label>Password</label>
-
         <input
           type="password"
           value={password}
