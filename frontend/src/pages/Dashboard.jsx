@@ -38,6 +38,7 @@ const modules = [
       "Prepare for company-specific hiring processes and interview rounds.",
     action: "Explore Roadmaps",
     color: "orange",
+    path: "/company-roadmaps",
   },
   {
     icon: "📊",
@@ -46,6 +47,7 @@ const modules = [
       "Identify the skills you need to improve for your target role.",
     action: "Analyze Skills",
     color: "pink",
+    path: "/skill-analysis",
   },
   {
     icon: "🚀",
@@ -54,6 +56,7 @@ const modules = [
       "Explore relevant career opportunities and improve your profile.",
     action: "Explore Jobs",
     color: "cyan",
+    path: "/jobs",
   },
 ];
 
@@ -70,7 +73,6 @@ const initialStats = {
 };
 
 function Dashboard() {
-  const [activeModule, setActiveModule] = useState("");
   const [stats, setStats] = useState(initialStats);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -110,8 +112,6 @@ function Dashboard() {
   function openModule(module) {
     if (module.path) {
       navigate(module.path);
-    } else {
-      setActiveModule(module.title);
     }
   }
 
@@ -312,52 +312,10 @@ function Dashboard() {
       </section>
 
       <footer>
-        AI-Powered Interview Preparation and Candidate Evaluation
+        CareerPilot – AI-Powered Interview Preparation and Candidate Evaluation
         Platform
-        <span>Stage-I Development</span>
+        <span>Interview Intelligence</span>
       </footer>
-
-      {activeModule && (
-        <div
-          className="modal-overlay"
-          onClick={() => setActiveModule("")}
-        >
-          <section
-            className="module-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="module-modal-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <button
-              className="close-button"
-              aria-label="Close"
-              onClick={() => setActiveModule("")}
-            >
-              ×
-            </button>
-
-            <div className="module-icon purple">✦</div>
-
-            <p className="eyebrow">PROJECT MODULE</p>
-
-            <h2 id="module-modal-title">{activeModule}</h2>
-
-            <p>
-              This module is planned for implementation. Its
-              functional workflow will be connected as development
-              progresses.
-            </p>
-
-            <button
-              className="primary-button"
-              onClick={() => setActiveModule("")}
-            >
-              Back to dashboard
-            </button>
-          </section>
-        </div>
-      )}
     </>
   );
 }

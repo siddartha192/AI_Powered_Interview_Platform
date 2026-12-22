@@ -1,12 +1,43 @@
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
+const candidateLinks = [
+  { to: "/", label: "Dashboard", icon: "▦", end: true },
+  { to: "/profile", label: "My Profile", icon: "👤" },
+  { to: "/interview", label: "Mock Interview", icon: "◎" },
+  { to: "/resumes", label: "Resume Analysis", icon: "▤" },
+  { to: "/coding-practice", label: "Coding Practice", icon: "⌘" },
+  { to: "/company-roadmaps", label: "Company Roadmaps", icon: "◇" },
+  { to: "/skill-analysis", label: "Skill Analysis", icon: "↗" },
+  { to: "/jobs", label: "Job Recommendations", icon: "✧" },
+  { to: "/notifications", label: "Notifications", icon: "🔔" },
+];
+
+const recruiterLinks = [
+  { to: "/recruiter", label: "Recruiter Dashboard", icon: "▦", end: true },
+  { to: "/notifications", label: "Notifications", icon: "🔔" },
+];
+
+const adminLinks = [
+  { to: "/admin", label: "Admin Console", icon: "▦", end: true },
+  { to: "/company-roadmaps", label: "Company Roadmaps", icon: "◇" },
+  { to: "/notifications", label: "Notifications", icon: "🔔" },
+];
+
 function Sidebar() {
   const { user } = useAuth();
 
   const getInitial = () => {
-    return user?.name?.charAt(0).toUpperCase() || "U";
+    const displayName = user?.name || user?.full_name || "U";
+    return displayName.charAt(0).toUpperCase();
   };
+
+  const links =
+    user?.role === "admin"
+      ? adminLinks
+      : user?.role === "recruiter"
+      ? recruiterLinks
+      : candidateLinks;
 
   return (
     <aside className="sidebar">
@@ -22,59 +53,27 @@ function Sidebar() {
       <p className="nav-heading">WORKSPACE</p>
 
       <nav className="navigation">
-        <NavLink
-          to="/"
-          end
-          className={({ isActive }) =>
-            `nav-item ${isActive ? "active" : ""}`
-          }
-        >
-          <span>▦</span>
-          Dashboard
-        </NavLink>
-
-        <NavLink
-          to="/interview"
-          className={({ isActive }) =>
-            `nav-item ${isActive ? "active" : ""}`
-          }
-        >
-          <span>◎</span>
-          Mock Interview
-        </NavLink>
-
-        <div className="nav-item disabled-nav">
-          <span>▤</span>
-          Resume Analysis
-        </div>
-
-        <div className="nav-item disabled-nav">
-          <span>⌘</span>
-          Coding Practice
-        </div>
-
-        <div className="nav-item disabled-nav">
-          <span>◇</span>
-          Company Roadmaps
-        </div>
-
-        <div className="nav-item disabled-nav">
-          <span>↗</span>
-          Skill Analysis
-        </div>
-
-        <div className="nav-item disabled-nav">
-          <span>✧</span>
-          Job Recommendations
-        </div>
+        {links.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            className={({ isActive }) =>
+              `nav-item ${isActive ? "active" : ""}`
+            }
+          >
+            <span>{item.icon}</span>
+            {item.label}
+          </NavLink>
+        ))}
       </nav>
 
       <div className="sidebar-bottom">
         <div className="profile-avatar">{getInitial()}</div>
 
         <div>
-          <strong>{user?.name || "Candidate"}</strong>
-          <span>{user?.role || "Interview preparation"}</span>
+          <strong>{user?.name || user?.full_name || "User"}</strong>
+          <span>{user?.role || "candidate"}</span>
         </div>
       </div>
     </aside>

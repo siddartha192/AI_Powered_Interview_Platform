@@ -20,9 +20,19 @@
 .interview-heading h1 {
   margin: 12px 0 8px;
   font-size: clamp(25px, 4vw, 34px);
+  color: #20243a;
 }
 
-.interview-heading p,
+.interview-heading .interview-label {
+  color: #6851d9;
+}
+
+.interview-heading p {
+  color: #666b82;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
 .interview-panel > p {
   color: #a6a6b8;
   font-size: 13px;
@@ -329,4 +339,79 @@
   .question-metadata {
     flex-direction: column;
   }
+}
+
+.past-sessions-panel {
+  margin-top: 24px;
+}
+
+.past-sessions-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.past-sessions-header h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.past-sessions-header p,
+.past-sessions-empty {
+  margin: 0;
+  color: #a6a6b8;
+  font-size: 12px;
+}
+
+.past-sessions-list {
+  display: grid;
+  gap: 10px;
+}
+
+.past-session-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid #30303c;
+  border-radius: 10px;
+  background: #141518;
+}
+
+.past-session-item strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.past-session-item span {
+  color: #a6a6b8;
+  font-size: 11px;
+}
+
+.past-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.session-status-badge {
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.session-status-badge.completed {
+  background: #174d37;
+  color: #86efac;
+}
+
+.session-status-badge.active {
+  background: #3a3159;
+  color: #c4b5fd;
 }

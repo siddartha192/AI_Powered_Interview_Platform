@@ -1,6 +1,9 @@
 import math
 
-from app.services.llm_service import generate_ai_json
+from app.services.llm_service import (
+    generate_ai_json,
+    get_last_ai_provider
+)
 
 from app.services.interview_evaluation_service import (
     evaluate_answer as evaluate_with_rules
@@ -148,6 +151,7 @@ def evaluate_answer_with_ai(
 
     result["feedback"] = feedback.strip()
 
-    result["evaluation_engine"] = "ollama_ai"
+    provider = get_last_ai_provider()
+    result["evaluation_engine"] = provider if provider != "none" else "ai"
 
     return result

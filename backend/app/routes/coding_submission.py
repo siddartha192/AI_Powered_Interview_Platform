@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 import httpx
 from app.utils.security import get_current_user
@@ -23,6 +25,12 @@ from app.services.coding_submission_evaluation_service import (
 from app.services.coding_submission_persistence_service import (
     save_coding_submission
 )
+
+from app.services.skill_profile_service import (
+    build_candidate_skill_profile
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/coding/submissions",
@@ -102,6 +110,11 @@ async def submit_coding_solution(
             source_code=request.source_code,
             evaluation=evaluation
         )
+
+        try:
+            build_candidate_skill_profile(str(current_user["_id"]))
+        except Exception:
+            logger.exception("Coding submission saved, but skill profile refresh failed")
 
         return {
             "message": "Coding submission evaluated",

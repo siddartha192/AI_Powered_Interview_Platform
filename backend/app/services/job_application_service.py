@@ -85,15 +85,35 @@ def serialize_application(application):
 
 
 def get_candidate_applications(candidate_id):
+    database = get_database()
+    applications = list(
+        get_application_collection().find({
+            "candidate_id": candidate_id
+        }).sort("applied_at", -1)
+    )
 
-    applications = get_application_collection().find({
-        "candidate_id": candidate_id
-    }).sort("applied_at", -1)
-
-    return [
-        serialize_application(application)
-        for application in applications
+    job_oids = [
+        ObjectId(app["job_id"])
+        for app in applications
+        if isinstance(app.get("job_id"), str) and ObjectId.is_valid(app["job_id"])
     ]
+    jobs_by_id = {}
+    if job_oids:
+        for job in database["job_posts"].find({"_id": {"$in": job_oids}}):
+            jobs_by_id[str(job["_id"])] = job
+
+    results = []
+    for application in applications:
+        item = serialize_application(application)
+        job = jobs_by_id.get(item.get("job_id"))
+        if job:
+            item["job_title"] = job.get("title")
+            item["company_name"] = job.get("company_name")
+            item["location"] = job.get("location")
+            item["employment_type"] = job.get("employment_type")
+        results.append(item)
+
+    return results
 
 
 def get_recruiter_applications(

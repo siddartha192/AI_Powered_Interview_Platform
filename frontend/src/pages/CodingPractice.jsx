@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import api from "../api/axios";
 import "./CodingPractice.css";
@@ -74,9 +73,7 @@ function CodingPractice() {
   const [difficulty, setDifficulty] = useState("all");
 
   const [language, setLanguage] = useState("python");
-  const [sourceCode, setSourceCode] = useState(
-    defaultStarterCode.python
-  );
+  const [sourceCode, setSourceCode] = useState(defaultStarterCode.python);
   const [stdin, setStdin] = useState("");
 
   const [executionResult, setExecutionResult] = useState(null);
@@ -86,14 +83,79 @@ function CodingPractice() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const [submitting, setSubmitting] = useState(false);
+  const [submissionResult, setSubmissionResult] = useState(null);
+  const [submissionHistory, setSubmissionHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
   useEffect(() => {
     fetchQuestions();
   }, [difficulty]);
+
+  useEffect(() => {
+    fetchSubmissionHistory();
+  }, []);
+
+  const fetchSubmissionHistory = async () => {
+    try {
+      setHistoryLoading(true);
+
+      const response = await api.get("/coding/submissions/my");
+
+      setSubmissionHistory(
+        Array.isArray(response.data)
+          ? response.data
+          : response.data.submissions || []
+      );
+    } catch (err) {
+      console.error("Unable to load submission history:", err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const submitCode = async () => {
+    if (!selectedQuestion) {
+      alert("Please select a coding question first.");
+      return;
+    }
+
+    if (!sourceCode.trim()) {
+      alert("Please write your code before submitting.");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      setSubmissionResult(null);
+      setError("");
+
+      const response = await api.post("/coding/submissions/submit", {
+        question_id: String(selectedQuestion.id || selectedQuestion._id),
+        language,
+        source_code: sourceCode,
+      });
+
+      setSubmissionResult(response.data);
+
+      await fetchSubmissionHistory();
+    } catch (err) {
+      console.error("Submission failed:", err);
+
+      alert(
+        err.response?.data?.detail ||
+          "Unable to submit code. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   async function fetchQuestions() {
     setLoading(true);
     setError("");
     setSelectedQuestion(null);
+    setSubmissionResult(null);
 
     try {
       const params = {};
@@ -135,25 +197,19 @@ function CodingPractice() {
     setError("");
 
     try {
-      const response = await api.get(
-        `/coding/questions/${questionId}`
-      );
+      const response = await api.get(`/coding/questions/${questionId}`);
 
       const fullQuestion = response.data;
 
       setSelectedQuestion(fullQuestion);
-
       setLanguage("python");
-      setSourceCode(
-        getStarterCode(fullQuestion, "python")
-      );
-
+      setSourceCode(getStarterCode(fullQuestion, "python"));
       setStdin("");
       setExecutionResult(null);
+      setSubmissionResult(null);
     } catch (err) {
       setError(
-        err.response?.data?.detail ||
-          "Unable to load question details."
+        err.response?.data?.detail || "Unable to load question details."
       );
     } finally {
       setDetailLoading(false);
@@ -164,12 +220,9 @@ function CodingPractice() {
     const nextLanguage = event.target.value;
 
     setLanguage(nextLanguage);
-
-    setSourceCode(
-      getStarterCode(selectedQuestion, nextLanguage)
-    );
-
+    setSourceCode(getStarterCode(selectedQuestion, nextLanguage));
     setExecutionResult(null);
+    setSubmissionResult(null);
   }
 
   async function runCode() {
@@ -177,8 +230,7 @@ function CodingPractice() {
       return;
     }
 
-    const questionId =
-      selectedQuestion.id || selectedQuestion._id;
+    const questionId = selectedQuestion.id || selectedQuestion._id;
 
     if (!sourceCode.trim()) {
       setError("Please write your code before running it.");
@@ -201,10 +253,7 @@ function CodingPractice() {
       await api.post("/code-execution/validate", payload);
 
       // Step 2: Execute code through Judge0.
-      const response = await api.post(
-        "/code-execution/run",
-        payload
-      );
+      const response = await api.post("/code-execution/run", payload);
 
       setExecutionResult(response.data);
     } catch (err) {
@@ -241,15 +290,13 @@ function CodingPractice() {
   return (
     <main className="coding-page">
       <section className="coding-heading">
-        <p className="eyebrow">
-          DEVELOP YOUR PROBLEM-SOLVING SKILLS
-        </p>
+        <p className="eyebrow">DEVELOP YOUR PROBLEM-SOLVING SKILLS</p>
 
         <h1>Coding Practice</h1>
 
         <p>
-          Solve programming challenges, improve your logic, and
-          prepare for technical interviews.
+          Solve programming challenges, improve your logic, and prepare for
+          technical interviews.
         </p>
       </section>
 
@@ -258,16 +305,12 @@ function CodingPractice() {
           <section className="coding-toolbar">
             <div>
               <h2>Practice questions</h2>
-              <p>
-                Choose a problem based on your current skill level.
-              </p>
+              <p>Choose a problem based on your current skill level.</p>
             </div>
 
             <select
               value={difficulty}
-              onChange={(event) =>
-                setDifficulty(event.target.value)
-              }
+              onChange={(event) => setDifficulty(event.target.value)}
               aria-label="Filter questions by difficulty"
             >
               <option value="all">All difficulties</option>
@@ -285,28 +328,20 @@ function CodingPractice() {
           )}
 
           {loading ? (
-            <div className="coding-empty">
-              Loading coding questions...
-            </div>
+            <div className="coding-empty">Loading coding questions...</div>
           ) : questions.length === 0 ? (
             <div className="coding-empty">
               <span>💻</span>
               <h3>No questions available</h3>
-              <p>
-                There are currently no questions for this difficulty.
-              </p>
+              <p>There are currently no questions for this difficulty.</p>
             </div>
           ) : (
             <section className="coding-question-grid">
               {questions.map((question) => {
-                const questionId =
-                  question.id || question._id;
+                const questionId = question.id || question._id;
 
                 return (
-                  <article
-                    className="coding-question-card"
-                    key={questionId}
-                  >
+                  <article className="coding-question-card" key={questionId}>
                     <div className="coding-card-top">
                       <span
                         className={`difficulty-badge ${getDifficultyClass(
@@ -316,16 +351,12 @@ function CodingPractice() {
                         {question.difficulty || "Medium"}
                       </span>
 
-                      <span className="coding-card-icon">
-                        {"</>"}
-                      </span>
+                      <span className="coding-card-icon">{"</>"}</span>
                     </div>
 
                     <h3>{question.title}</h3>
 
-                    <p className="coding-description">
-                      {question.description}
-                    </p>
+                    <p className="coding-description">{question.description}</p>
 
                     <div className="coding-topics">
                       {(question.topics || []).map((topic) => (
@@ -344,6 +375,67 @@ function CodingPractice() {
               })}
             </section>
           )}
+
+          <section className="submission-history">
+            <div className="history-heading">
+              <h2>My Submission History</h2>
+
+              <button
+                onClick={fetchSubmissionHistory}
+                disabled={historyLoading}
+              >
+                {historyLoading ? "Loading..." : "Refresh"}
+              </button>
+            </div>
+
+            {historyLoading && <p>Loading submissions...</p>}
+
+            {!historyLoading && submissionHistory.length === 0 && (
+              <p className="empty-history">
+                You haven&apos;t submitted any coding solutions yet.
+              </p>
+            )}
+
+            {!historyLoading && submissionHistory.length > 0 && (
+              <div className="history-list">
+                {submissionHistory.map((submission) => (
+                  <div
+                    className="history-item"
+                    key={
+                      submission.id ||
+                      submission._id ||
+                      submission.submission_id
+                    }
+                  >
+                    <div>
+                      <strong>
+                        {submission.question_title || submission.question_id}
+                      </strong>
+
+                      <p>Language: {submission.language}</p>
+
+                      <p>
+                        Submitted:{" "}
+                        {submission.submitted_at
+                          ? new Date(submission.submitted_at).toLocaleString()
+                          : "Date unavailable"}
+                      </p>
+                    </div>
+
+                    <div className="history-score">
+                      <strong>{submission.score ?? 0} points</strong>
+                      <span>
+                        {submission.test_cases_passed ?? 0}
+                        {" / "}
+                        {submission.total_test_cases ?? 0} passed
+                      </span>
+                      <span>{submission.status || "Unknown"}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </>
       ) : (
         <section className="coding-detail">
@@ -352,6 +444,7 @@ function CodingPractice() {
             onClick={() => {
               setSelectedQuestion(null);
               setExecutionResult(null);
+              setSubmissionResult(null);
               setError("");
             }}
           >
@@ -359,9 +452,7 @@ function CodingPractice() {
           </button>
 
           {detailLoading ? (
-            <div className="coding-empty">
-              Loading question details...
-            </div>
+            <div className="coding-empty">Loading question details...</div>
           ) : (
             <>
               <div className="coding-detail-header">
@@ -390,11 +481,9 @@ function CodingPractice() {
                     <h3>Constraints</h3>
 
                     <ul>
-                      {selectedQuestion.constraints.map(
-                        (constraint, index) => (
-                          <li key={index}>{constraint}</li>
-                        )
-                      )}
+                      {selectedQuestion.constraints.map((constraint, index) => (
+                        <li key={index}>{constraint}</li>
+                      ))}
                     </ul>
                   </>
                 )}
@@ -415,28 +504,21 @@ function CodingPractice() {
                   <>
                     <h3>Sample test cases</h3>
 
-                    {selectedQuestion.sample_test_cases.map(
-                      (testCase, index) => (
-                        <div
-                          className="coding-test-case"
-                          key={index}
-                        >
-                          <strong>Example {index + 1}</strong>
+                    {selectedQuestion.sample_test_cases.map((testCase, index) => (
+                      <div className="coding-test-case" key={index}>
+                        <strong>Example {index + 1}</strong>
 
-                          <p>
-                            <b>Input:</b>
-                            <code>{testCase.input}</code>
-                          </p>
+                        <p>
+                          <b>Input:</b>
+                          <code>{testCase.input}</code>
+                        </p>
 
-                          <p>
-                            <b>Expected output:</b>
-                            <code>
-                              {testCase.expected_output}
-                            </code>
-                          </p>
-                        </div>
-                      )
-                    )}
+                        <p>
+                          <b>Expected output:</b>
+                          <code>{testCase.expected_output}</code>
+                        </p>
+                      </div>
+                    ))}
                   </>
                 )}
               </div>
@@ -458,8 +540,7 @@ function CodingPractice() {
                       <option value={item} key={item}>
                         {item === "cpp"
                           ? "C++"
-                          : item.charAt(0).toUpperCase() +
-                            item.slice(1)}
+                          : item.charAt(0).toUpperCase() + item.slice(1)}
                       </option>
                     ))}
                   </select>
@@ -490,15 +571,12 @@ function CodingPractice() {
                   <h3>Custom input (STDIN)</h3>
 
                   <p>
-                    Enter input that your program should receive
-                    while running.
+                    Enter input that your program should receive while running.
                   </p>
 
                   <textarea
                     value={stdin}
-                    onChange={(event) =>
-                      setStdin(event.target.value)
-                    }
+                    onChange={(event) => setStdin(event.target.value)}
                     spellCheck="false"
                     placeholder={"Example:\n5\n10 20 30 40 50"}
                     rows={5}
@@ -506,25 +584,25 @@ function CodingPractice() {
                   />
                 </div>
 
-                {error && (
-                  <div className="coding-error">
-                    {error}
-                  </div>
-                )}
+                {error && <div className="coding-error">{error}</div>}
 
-                <button
-                  className="coding-run-button"
-                  onClick={runCode}
-                  disabled={running || !sourceCode.trim()}
-                >
-                  {running ? (
-                    "Running code..."
-                  ) : (
-                    <>
-                      ▶ Run Code
-                    </>
-                  )}
-                </button>
+                <div className="coding-editor-actions">
+                  <button
+                    className="coding-run-button"
+                    onClick={runCode}
+                    disabled={running || submitting || !sourceCode.trim()}
+                  >
+                    {running ? "Running code..." : <>▶ Run Code</>}
+                  </button>
+
+                  <button
+                    className="submit-code-btn"
+                    onClick={submitCode}
+                    disabled={submitting || running || !selectedQuestion}
+                  >
+                    {submitting ? "Evaluating..." : "Submit Solution"}
+                  </button>
+                </div>
               </section>
 
               {/* Execution result */}
@@ -552,9 +630,7 @@ function CodingPractice() {
 
                     <div>
                       <span>Memory used</span>
-                      <strong>
-                        {executionResult.memory_kb ?? 0} KB
-                      </strong>
+                      <strong>{executionResult.memory_kb ?? 0} KB</strong>
                     </div>
                   </div>
 
@@ -573,6 +649,60 @@ function CodingPractice() {
                       </pre>
                     </>
                   )}
+                </section>
+              )}
+
+              {/* Submission evaluation result */}
+              {submissionResult && (
+                <section className="submission-result">
+                  <h2>Submission Evaluation</h2>
+
+                  <div className="submission-summary">
+                    <div>
+                      <span>Score</span>
+                      <strong>{submissionResult.score ?? 0}</strong>
+                    </div>
+
+                    <div>
+                      <span>Test Cases Passed</span>
+                      <strong>
+                        {submissionResult.test_cases_passed ?? 0}
+                        {" / "}
+                        {submissionResult.total_test_cases ?? 0}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Status</span>
+                      <strong>{submissionResult.status || "Unknown"}</strong>
+                    </div>
+
+                    <div>
+                      <span>Execution Time</span>
+                      <strong>
+                        {submissionResult.execution_time_ms ?? 0} ms
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Memory</span>
+                      <strong>{submissionResult.memory_kb ?? 0} KB</strong>
+                    </div>
+                  </div>
+
+                  <h3>Test Case Results</h3>
+
+                  <div className="test-case-list">
+                    {(submissionResult.test_results || []).map(
+                      (test, index) => (
+                        <div className="test-case-item" key={index}>
+                          <span>Test Case {index + 1}</span>
+
+                          <strong>{test.passed ? "Passed" : "Failed"}</strong>
+                        </div>
+                      )
+                    )}
+                  </div>
                 </section>
               )}
             </>

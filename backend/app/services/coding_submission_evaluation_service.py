@@ -1,3 +1,4 @@
+
 from app.services.judge0_service import execute_code
 from app.services.code_execution_service import validate_language
 
@@ -18,7 +19,12 @@ async def evaluate_submission(source_code, language, question):
     if not test_cases:
         raise ValueError("Question has no test cases")
 
-    total_marks = 0
+    # Calculate total possible marks before execution.
+    total_marks = sum(
+        test_case.get("marks", 1)
+        for test_case in test_cases
+    )
+
     obtained_marks = 0
     passed_count = 0
 
@@ -35,15 +41,17 @@ async def evaluate_submission(source_code, language, question):
             stdin=test_case["input"]
         )
 
-        status_description = result.get(
-            "status", {}
-        ).get("description", "Unknown")
+        status_description = (
+            result.get("status", {}).get(
+                "description",
+                "Unknown"
+            )
+        )
 
         actual_output = result.get("stdout") or ""
         expected_output = test_case["expected_output"]
 
         marks = test_case.get("marks", 1)
-        total_marks += marks
 
         passed = (
             status_description == "Accepted"
@@ -69,7 +77,7 @@ async def evaluate_submission(source_code, language, question):
             "memory_kb": memory
         })
 
-        # Stop on compile error or resource-limit failure.
+        # Stop when compilation or resource limits fail.
         if status_description in [
             "Compilation Error",
             "Time Limit Exceeded",

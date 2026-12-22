@@ -1,10 +1,12 @@
+
 from bson import ObjectId
 
-import app.config.database as database_module
+from app.config.database import get_database
 
 
 def get_submission_collection():
-    return database_module.database["coding_submissions"]
+    db = get_database()
+    return db["coding_submissions"]
 
 
 def serialize_submission(submission):
@@ -14,9 +16,15 @@ def serialize_submission(submission):
         "language": submission["language"],
         "status": submission["status"],
         "score": submission.get("score", 0),
-        "test_cases_passed": submission.get("test_cases_passed", 0),
-        "total_test_cases": submission.get("total_test_cases", 0),
-        "execution_time_ms": submission.get("execution_time_ms"),
+        "test_cases_passed": submission.get(
+            "test_cases_passed", 0
+        ),
+        "total_test_cases": submission.get(
+            "total_test_cases", 0
+        ),
+        "execution_time_ms": submission.get(
+            "execution_time_ms"
+        ),
         "memory_kb": submission.get("memory_kb"),
         "submitted_at": submission.get("submitted_at")
     }
@@ -36,6 +44,7 @@ def get_my_submissions(user_id):
 
 
 def get_submission_by_id(submission_id, user_id):
+
     if not ObjectId.is_valid(submission_id):
         return None
 

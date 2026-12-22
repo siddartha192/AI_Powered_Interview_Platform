@@ -1,8 +1,9 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.utils.security import (
     get_current_user,
+    require_role,
     require_verified_recruiter
 )
 
@@ -15,6 +16,7 @@ from app.services.job_service import (
     get_open_jobs,
     get_job_by_id,
     get_recruiter_jobs,
+    get_recommended_jobs_for_candidate,
     update_job,
     serialize_job
 )
@@ -82,6 +84,21 @@ def list_my_jobs(
     current_user: dict = Depends(require_verified_recruiter)
 ):
     return get_recruiter_jobs(str(current_user["_id"]))
+
+
+@router.get("/recommendations")
+def list_recommended_jobs(
+    limit: int = Query(default=20, ge=1, le=50),
+    current_user: dict = Depends(require_role("candidate"))
+):
+    recommendations = get_recommended_jobs_for_candidate(
+        str(current_user["_id"]),
+        limit=limit,
+    )
+    return {
+        "total": len(recommendations),
+        "recommendations": recommendations,
+    }
 
 
 @router.get("/{job_id}")

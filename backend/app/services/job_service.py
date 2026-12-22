@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from bson import ObjectId
 
 import app.config.database as database_module
+from app.services.job_analysis_service import normalize_skill
 
 ALLOWED_UPDATE_FIELDS = {
     "title",
@@ -32,12 +33,17 @@ def _is_valid_object_id(value: str) -> bool:
 def convert_job_data(job_data):
     """Convert a Pydantic model or mapping into a dictionary."""
     if hasattr(job_data, "model_dump"):
-        return job_data.model_dump(exclude_unset=True)
+        data = job_data.model_dump(exclude_unset=True)
+    elif hasattr(job_data, "dict"):
+        data = job_data.dict(exclude_unset=True)
+    else:
+        data = dict(job_data)
 
-    if hasattr(job_data, "dict"):
-        return job_data.dict(exclude_unset=True)
+    deadline = data.get("application_deadline")
+    if isinstance(deadline, date) and not isinstance(deadline, datetime):
+        data["application_deadline"] = deadline.isoformat()
 
-    return dict(job_data)
+    return data
 
 
 def serialize_job(job):
@@ -140,3 +146,133 @@ def update_job(job_id, recruiter_id, update_data):
 
     updated_job = collection.find_one({"_id": oid, "recruiter_id": recruiter_id})
     return serialize_job(updated_job)
+
+
+def _gather_candidate_job_context(database, user_id: str) -> dict:
+    """Collect normalized skills, headline, location, and applied job statuses."""
+    skills_by_key = {}
+
+    skill_profile = database["candidate_skill_profiles"].find_one({"user_id": user_id}) or {}
+    for entry in skill_profile.get("skills", []):
+        name = entry.get("skill_name")
+        if isinstance(name, str) and name.strip():
+            skills_by_key.setdefault(normalize_skill(name), name.strip())
+
+    for resume in database["parsed_resumes"].find({"user_id": user_id}):
+        for name in (resume.get("information") or {}).get("skills", []):
+            if isinstance(name, str) and name.strip():
+                skills_by_key.setdefault(normalize_skill(name), name.strip())
+
+    profile = database["candidate_profiles"].find_one({"user_id": user_id}) or {}
+    for name in profile.get("skills", []):
+        if isinstance(name, str) and name.strip():
+            skills_by_key.setdefault(normalize_skill(name), name.strip())
+
+    applications = {}
+    for app in database["job_applications"].find({"candidate_id": user_id}):
+        applications[app.get("job_id")] = app.get("status", "applied")
+
+    return {
+        "skills_by_key": skills_by_key,
+        "headline": (profile.get("headline") or "").lower(),
+        "location": (profile.get("location") or "").lower(),
+        "experience_count": len(profile.get("experience") or []),
+        "applications": applications,
+    }
+
+
+def get_recommended_jobs_for_candidate(user_id: str, limit: int = 20) -> list[dict]:
+    """Score and rank open jobs using candidate skills, experience, and location."""
+    database = database_module.get_database()
+    ctx = _gather_candidate_job_context(database, user_id)
+    candidate_keys = set(ctx["skills_by_key"])
+
+    open_jobs = get_open_jobs()
+    recommendations = []
+
+    for job in open_jobs:
+        required = [s.strip() for s in job.get("required_skills", []) if isinstance(s, str) and s.strip()]
+        matched_skills = []
+        missing_skills = []
+        seen = set()
+
+        for skill in required:
+            key = normalize_skill(skill)
+            if key in seen:
+                continue
+            seen.add(key)
+            if key in candidate_keys:
+                matched_skills.append(skill)
+            else:
+                missing_skills.append(skill)
+
+        skill_pct = (
+            round((len(matched_skills) / len(seen)) * 100, 2)
+            if seen else 50.0
+        )
+
+        # Role / headline alignment (0 to 100)
+        title_lower = (job.get("title") or "").lower()
+        headline_words = {w for w in ctx["headline"].split() if len(w) > 2}
+        title_words = {w for w in title_lower.split() if len(w) > 2}
+        role_score = (
+            100.0 if headline_words and headline_words.intersection(title_words)
+            else 50.0 if not ctx["headline"]
+            else 25.0
+        )
+
+        # Location alignment (0 to 100)
+        job_location = (job.get("location") or "").lower()
+        if "remote" in job_location or not ctx["location"]:
+            location_score = 100.0
+        elif ctx["location"] in job_location or job_location in ctx["location"]:
+            location_score = 100.0
+        else:
+            location_score = 40.0
+
+        # Experience alignment (0 to 100)
+        exp_min = job.get("experience_min") or 0
+        est_years = ctx["experience_count"]
+        exp_score = 100.0 if est_years >= exp_min or exp_min <= 1 else 60.0
+
+        overall_score = round(
+            (skill_pct * 0.70)
+            + (role_score * 0.15)
+            + (location_score * 0.10)
+            + (exp_score * 0.05),
+            2,
+        )
+
+        reasons = []
+        if matched_skills:
+            reasons.append(f"Matches {len(matched_skills)} of {len(seen)} required skills")
+        elif candidate_keys:
+            reasons.append("Build the required skills to improve your fit")
+        else:
+            reasons.append("Upload & parse a resume or update your profile for personalized skill matching")
+
+        if "remote" in job_location:
+            reasons.append("Remote friendly")
+        elif ctx["location"] and ctx["location"] in job_location:
+            reasons.append("Matches your preferred location")
+
+        job_id = job["_id"]
+        app_status = ctx["applications"].get(job_id)
+
+        recommendations.append({
+            **job,
+            "match_score": overall_score,
+            "skill_match_percentage": skill_pct,
+            "matched_skills": matched_skills,
+            "missing_skills": missing_skills,
+            "recommendation_reason": " · ".join(reasons),
+            "already_applied": job_id in ctx["applications"],
+            "application_status": app_status,
+        })
+
+    recommendations.sort(
+        key=lambda item: (item["match_score"], item["skill_match_percentage"]),
+        reverse=True,
+    )
+
+    return recommendations[:limit]

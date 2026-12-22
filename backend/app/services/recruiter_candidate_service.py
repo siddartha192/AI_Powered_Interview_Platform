@@ -94,7 +94,8 @@ def get_recruiter_candidate_data(
         "resume": {
             "id": str(resume["_id"]) if resume else None,
             "filename": (
-                resume.get("filename")
+                resume.get("original_filename")
+                or resume.get("filename")
                 or resume.get("file_name")
                 if resume else None
             ),
@@ -118,6 +119,29 @@ def get_recruiter_candidate_data(
             if skill_profile else None
         )
     }
+
+
+def get_recruiter_application_resume_file(application_id: str, recruiter_id: str):
+    database = database_module.get_database()
+
+    if not ObjectId.is_valid(application_id):
+        return None
+
+    application = database["job_applications"].find_one({
+        "_id": ObjectId(application_id),
+        "recruiter_id": recruiter_id,
+    })
+    if not application:
+        return None
+
+    resume_id = application.get("resume_id")
+    if not resume_id or not ObjectId.is_valid(resume_id):
+        return None
+
+    return database["resumes"].find_one({
+        "_id": ObjectId(resume_id),
+        "user_id": application["candidate_id"],
+    })
 
 
 def get_filtered_job_applications(

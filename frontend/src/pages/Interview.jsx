@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import api from "../api/axios";
 import "./Interview.css";
 
@@ -101,6 +101,53 @@ function Interview() {
   const [error, setError] = useState("");
 
   const [answerSubmitted, setAnswerSubmitted] = useState(false);
+  const [resumes, setResumes] = useState([]);
+  const [pastSessions, setPastSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
+  useEffect(() => {
+    loadInitialData();
+  }, []);
+
+  async function loadInitialData() {
+    setSessionsLoading(true);
+    try {
+      const [resumeRes, sessionRes] = await Promise.allSettled([
+        api.get("/resumes/my_resumes"),
+        api.get("/interviews/sessions"),
+      ]);
+      if (resumeRes.status === "fulfilled" && Array.isArray(resumeRes.value.data)) {
+        setResumes(resumeRes.value.data);
+      }
+      if (sessionRes.status === "fulfilled") {
+        setPastSessions(sessionRes.value.data?.sessions || []);
+      }
+    } finally {
+      setSessionsLoading(false);
+    }
+  }
+
+  async function openPastReport(pastSession) {
+    setLoading(true);
+    setError("");
+    try {
+      if (pastSession.status === "completed") {
+        const res = await api.get(`/interviews/sessions/${pastSession._id}/report`);
+        setSession(pastSession);
+        setSessionId(pastSession._id);
+        setReport(res.data);
+      } else {
+        setSession(pastSession);
+        setSessionId(pastSession._id);
+        setReport(null);
+        await fetchNextQuestion(pastSession._id);
+      }
+    } catch (err) {
+      setError(getErrorMessage(err, "Unable to load interview session."));
+    } finally {
+      setLoading(false);
+    }
+  }
 
   function updateConfig(field, value) {
     setConfig((previous) => ({
@@ -121,6 +168,7 @@ function Interview() {
     setLoading(false);
     setError("");
     setAnswerSubmitted(false);
+    loadInitialData();
   }
 
   // Lesson 17.1: Create a session using the backend.
@@ -381,14 +429,23 @@ function Interview() {
           </label>
 
           <label>
-            Resume ID (optional)
-            <input
+            Use parsed resume (optional)
+            <select
               value={config.resume_id}
               onChange={(event) =>
                 updateConfig("resume_id", event.target.value)
               }
-              placeholder="Paste the ID of a parsed resume"
-            />
+            >
+              <option value="">None (use skills listed above)</option>
+              {resumes.map((resume) => {
+                const rid = resume.id || resume._id;
+                return (
+                  <option key={rid} value={rid}>
+                    {resume.original_filename} ({resume.file_type?.toUpperCase()})
+                  </option>
+                );
+              })}
+            </select>
           </label>
 
           <div className="demo-notice">
@@ -410,6 +467,64 @@ function Interview() {
             {loading ? "Creating session..." : "Start interview →"}
           </button>
         </form>
+
+        <section className="interview-panel past-sessions-panel">
+          <div className="past-sessions-header">
+            <div>
+              <h2>Past Interview Sessions</h2>
+              <p>Resume an active interview or review completed reports.</p>
+            </div>
+            <button
+              type="button"
+              className="interview-secondary"
+              onClick={loadInitialData}
+              disabled={sessionsLoading}
+            >
+              {sessionsLoading ? "Loading..." : "↻ Refresh"}
+            </button>
+          </div>
+
+          {pastSessions.length === 0 ? (
+            <p className="past-sessions-empty">
+              No interview sessions yet. Start your first mock interview above!
+            </p>
+          ) : (
+            <div className="past-sessions-list">
+              {pastSessions.map((item) => (
+                <article className="past-session-item" key={item._id}>
+                  <div>
+                    <strong>{item.job_title}</strong>
+                    <span>
+                      {item.interview_type?.toUpperCase()} · {item.difficulty} ·{" "}
+                      {item.questions?.length || 0} questions ·{" "}
+                      {item.created_at
+                        ? new Date(item.created_at).toLocaleDateString()
+                        : ""}
+                    </span>
+                  </div>
+
+                  <div className="past-session-actions">
+                    <span
+                      className={`session-status-badge ${
+                        item.status === "completed" ? "completed" : "active"
+                      }`}
+                    >
+                      {item.status?.replaceAll("_", " ")}
+                    </span>
+                    <button
+                      type="button"
+                      className="interview-secondary"
+                      onClick={() => openPastReport(item)}
+                      disabled={loading}
+                    >
+                      {item.status === "completed" ? "View Report" : "Resume"}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
     );
   }

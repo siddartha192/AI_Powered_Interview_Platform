@@ -11,8 +11,10 @@ import httpx
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
+import app.config.database as database_module
 
-load_dotenv()
+
+load_dotenv(dotenv_path=database_module.ENV_FILE)
 
 TAVILY_API_URL = "https://api.tavily.com/search"
 

@@ -1,9 +1,13 @@
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 
 from app.utils.security import require_verified_recruiter
 
 from app.services.recruiter_candidate_service import (
+    get_recruiter_application_resume_file,
     get_recruiter_candidate_data,
     get_filtered_job_applications
 )
@@ -67,3 +71,31 @@ def read_candidate_details(
         )
 
     return candidate_data
+
+
+@router.get("/application/{application_id}/resume")
+def download_candidate_resume(
+    application_id: str,
+    current_user: dict = Depends(require_verified_recruiter)
+):
+    resume = get_recruiter_application_resume_file(
+        application_id,
+        str(current_user["_id"])
+    )
+    if not resume:
+        raise HTTPException(
+            status_code=404,
+            detail="Candidate resume not found"
+        )
+
+    file_path = Path(resume.get("file_path", ""))
+    if not file_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Resume file not found on server"
+        )
+
+    return FileResponse(
+        path=file_path,
+        filename=resume.get("original_filename") or resume.get("filename") or "resume.pdf"
+    )

@@ -1,4 +1,5 @@
 
+import re
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -107,6 +108,37 @@ def get_all_company_roadmaps():
 # --------------------------------------------------
 # GET ROADMAP BY ID
 # --------------------------------------------------
+
+def find_existing_company_roadmap(
+    company_name: str,
+    role_title: str,
+    experience_level: str | None = None
+):
+    query = {
+        "is_active": True,
+        "company_name": {
+            "$regex": f"^{re.escape(company_name.strip())}$",
+            "$options": "i"
+        },
+        "role_title": {
+            "$regex": f"^{re.escape(role_title.strip())}$",
+            "$options": "i"
+        }
+    }
+
+    if experience_level:
+        query["$or"] = [
+            {"experience_level": experience_level},
+            {"experience_level": {"$exists": False}}
+        ]
+
+    roadmap = get_roadmap_collection().find_one(
+        query,
+        sort=[("created_at", -1)]
+    )
+
+    return serialize_roadmap(roadmap)
+
 
 def get_company_roadmap_by_id(roadmap_id: str):
 
