@@ -1,0 +1,2043 @@
+﻿
+========================================
+FILE: backend/app/routes/job.py
+========================================
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.utils.security import (
+    get_current_user,
+    require_role,
+    require_verified_recruiter
+)
+
+from app.schemas.job import JobCreate, JobUpdate
+
+from app.services.recruiter_service import get_recruiter_profile
+
+from app.services.job_service import (
+    create_job,
+    get_open_jobs,
+    get_job_by_id,
+    get_recruiter_jobs,
+    get_recommended_jobs_for_candidate,
+    update_job,
+    serialize_job
+)
+
+
+router = APIRouter(
+    prefix="/jobs",
+    tags=["Job Management"]
+)
+
+
+@router.post("/")
+def create_new_job(
+    request: JobCreate,
+    current_user: dict = Depends(require_verified_recruiter)
+):
+    profile = get_recruiter_profile(str(current_user["_id"]))
+
+    if not profile:
+        raise HTTPException(
+            status_code=403,
+            detail="Complete recruiter profile first"
+        )
+
+    if (
+        request.experience_max is not None
+        and request.experience_max < request.experience_min
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum experience cannot be less than minimum"
+        )
+
+    if (
+        request.salary_min is not None
+        and request.salary_max is not None
+        and request.salary_max < request.salary_min
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum salary cannot be less than minimum"
+        )
+
+    job_id = create_job(
+        request,
+        str(current_user["_id"]),
+        profile["company_name"]
+    )
+
+    return {
+        "message": "Job created successfully",
+        "job_id": job_id
+    }
+
+
+@router.get("/")
+def list_open_jobs(
+    current_user: dict = Depends(get_current_user)
+):
+    return get_open_jobs()
+
+
+@router.get("/my")
+def list_my_jobs(
+    current_user: dict = Depends(require_verified_recruiter)
+):
+    return get_recruiter_jobs(str(current_user["_id"]))
+
+
+@router.get("/recommendations")
+def list_recommended_jobs(
+    limit: int = Query(default=20, ge=1, le=50),
+    current_user: dict = Depends(require_role("candidate"))
+):
+    recommendations = get_recommended_jobs_for_candidate(
+        str(current_user["_id"]),
+        limit=limit,
+    )
+    return {
+        "total": len(recommendations),
+        "recommendations": recommendations,
+    }
+
+
+@router.get("/{job_id}")
+def read_job(
+    job_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    job = get_job_by_id(job_id)
+
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Job not found"
+        )
+
+    return serialize_job(job)
+
+
+@router.put("/{job_id}")
+def edit_job(
+    job_id: str,
+    request: JobUpdate,
+    current_user: dict = Depends(require_verified_recruiter)
+):
+    try:
+        updated = update_job(
+            job_id,
+            str(current_user["_id"]),
+            request
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail="Job not found or no changes made"
+        )
+
+    return {"message": "Job updated successfully"}
+
+
+========================================
+FILE: backend/app/services/job_service.py
+========================================
+from datetime import date, datetime, timezone
+
+from bson import ObjectId
+
+import app.config.database as database_module
+from app.services.job_analysis_service import normalize_skill
+
+ALLOWED_UPDATE_FIELDS = {
+    "title",
+    "description",
+    "required_skills",
+    "experience_min",
+    "experience_max",
+    "salary_min",
+    "salary_max",
+    "employment_type",
+    "location",
+    "application_deadline",
+    "status",
+}
+VALID_JOB_STATUSES = {"open", "closed"}
+
+
+def get_job_collection():
+    """Return the job_posts collection."""
+    return database_module.get_database()["job_posts"]
+
+
+def _is_valid_object_id(value: str) -> bool:
+    return isinstance(value, str) and len(value) == 24 and ObjectId.is_valid(value)
+
+
+def convert_job_data(job_data):
+    """Convert a Pydantic model or mapping into a dictionary."""
+    if hasattr(job_data, "model_dump"):
+        data = job_data.model_dump(exclude_unset=True)
+    elif hasattr(job_data, "dict"):
+        data = job_data.dict(exclude_unset=True)
+    else:
+        data = dict(job_data)
+
+    deadline = data.get("application_deadline")
+    if isinstance(deadline, date) and not isinstance(deadline, datetime):
+        data["application_deadline"] = deadline.isoformat()
+
+    return data
+
+
+def serialize_job(job):
+    """Convert a MongoDB job document for API responses."""
+    if not job:
+        return None
+
+    serialized = job.copy()
+    serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
+def create_job(job_data, recruiter_id, company_name):
+    """Insert a new open job post and return its string ID."""
+    job = convert_job_data(job_data)
+
+    # Prevent client data from controlling ownership, timestamps, or initial status.
+    for protected_field in ("_id", "recruiter_id", "status", "created_at", "updated_at"):
+        job.pop(protected_field, None)
+
+    current_time = datetime.now(timezone.utc)
+    job["company_name"] = company_name
+    job["recruiter_id"] = recruiter_id
+    job["status"] = "open"
+    job["created_at"] = current_time
+    job["updated_at"] = current_time
+
+    result = get_job_collection().insert_one(job)
+    return str(result.inserted_id)
+
+
+def get_open_jobs():
+    """Return all open job posts ordered by newest first."""
+    jobs = get_job_collection().find({"status": "open"}).sort("created_at", -1)
+    return [serialize_job(job) for job in jobs]
+
+
+def get_recruiter_jobs(recruiter_id):
+    """Return all job posts owned by a given recruiter."""
+    jobs = get_job_collection().find({"recruiter_id": recruiter_id}).sort("created_at", -1)
+    return [serialize_job(job) for job in jobs]
+
+
+def get_job_by_id(job_id):
+    """Return a single job post by ID, or None if invalid/not found."""
+    if not _is_valid_object_id(job_id):
+        return None
+
+    job = get_job_collection().find_one({"_id": ObjectId(job_id)})
+    return serialize_job(job)
+
+
+def update_job(job_id, recruiter_id, update_data):
+    """Update allowed fields on a recruiter-owned job post."""
+    if not _is_valid_object_id(job_id):
+        return None
+
+    raw_updates = convert_job_data(update_data)
+    updates = {
+        key: value
+        for key, value in raw_updates.items()
+        if key in ALLOWED_UPDATE_FIELDS and value is not None
+    }
+
+    if not updates:
+        return None
+
+    if "status" in updates and updates["status"] not in VALID_JOB_STATUSES:
+        raise ValueError("Invalid job status")
+
+    collection = get_job_collection()
+    oid = ObjectId(job_id)
+
+    existing_job = collection.find_one({"_id": oid, "recruiter_id": recruiter_id})
+    if not existing_job:
+        return None
+
+    final_experience_min = updates.get("experience_min", existing_job.get("experience_min", 0))
+    final_experience_max = updates.get("experience_max", existing_job.get("experience_max"))
+    if final_experience_max is not None and final_experience_max < final_experience_min:
+        raise ValueError("Invalid experience range")
+
+    final_salary_min = updates.get("salary_min", existing_job.get("salary_min"))
+    final_salary_max = updates.get("salary_max", existing_job.get("salary_max"))
+    if (
+        final_salary_min is not None
+        and final_salary_max is not None
+        and final_salary_max < final_salary_min
+    ):
+        raise ValueError("Invalid salary range")
+
+    updates["updated_at"] = datetime.now(timezone.utc)
+
+    result = collection.update_one(
+        {"_id": oid, "recruiter_id": recruiter_id},
+        {"$set": updates},
+    )
+    if result.matched_count == 0:
+        return None
+
+    updated_job = collection.find_one({"_id": oid, "recruiter_id": recruiter_id})
+    return serialize_job(updated_job)
+
+
+def _gather_candidate_job_context(database, user_id: str) -> dict:
+    """Collect normalized skills, headline, location, and applied job statuses."""
+    skills_by_key = {}
+
+    skill_profile = database["candidate_skill_profiles"].find_one({"user_id": user_id}) or {}
+    for entry in skill_profile.get("skills", []):
+        name = entry.get("skill_name")
+        if isinstance(name, str) and name.strip():
+            skills_by_key.setdefault(normalize_skill(name), name.strip())
+
+    for resume in database["parsed_resumes"].find({"user_id": user_id}):
+        for name in (resume.get("information") or {}).get("skills", []):
+            if isinstance(name, str) and name.strip():
+                skills_by_key.setdefault(normalize_skill(name), name.strip())
+
+    profile = database["candidate_profiles"].find_one({"user_id": user_id}) or {}
+    for name in profile.get("skills", []):
+        if isinstance(name, str) and name.strip():
+            skills_by_key.setdefault(normalize_skill(name), name.strip())
+
+    applications = {}
+    for app in database["job_applications"].find({"candidate_id": user_id}):
+        applications[app.get("job_id")] = app.get("status", "applied")
+
+    return {
+        "skills_by_key": skills_by_key,
+        "headline": (profile.get("headline") or "").lower(),
+        "location": (profile.get("location") or "").lower(),
+        "experience_count": len(profile.get("experience") or []),
+        "applications": applications,
+    }
+
+
+def get_recommended_jobs_for_candidate(user_id: str, limit: int = 20) -> list[dict]:
+    """Score and rank open jobs using candidate skills, experience, and location."""
+    database = database_module.get_database()
+    ctx = _gather_candidate_job_context(database, user_id)
+    candidate_keys = set(ctx["skills_by_key"])
+
+    open_jobs = get_open_jobs()
+    recommendations = []
+
+    for job in open_jobs:
+        required = [s.strip() for s in job.get("required_skills", []) if isinstance(s, str) and s.strip()]
+        matched_skills = []
+        missing_skills = []
+        seen = set()
+
+        for skill in required:
+            key = normalize_skill(skill)
+            if key in seen:
+                continue
+            seen.add(key)
+            if key in candidate_keys:
+                matched_skills.append(skill)
+            else:
+                missing_skills.append(skill)
+
+        skill_pct = (
+            round((len(matched_skills) / len(seen)) * 100, 2)
+            if seen else 50.0
+        )
+
+        # Role / headline alignment (0 to 100)
+        title_lower = (job.get("title") or "").lower()
+        headline_words = {w for w in ctx["headline"].split() if len(w) > 2}
+        title_words = {w for w in title_lower.split() if len(w) > 2}
+        role_score = (
+            100.0 if headline_words and headline_words.intersection(title_words)
+            else 50.0 if not ctx["headline"]
+            else 25.0
+        )
+
+        # Location alignment (0 to 100)
+        job_location = (job.get("location") or "").lower()
+        if "remote" in job_location or not ctx["location"]:
+            location_score = 100.0
+        elif ctx["location"] in job_location or job_location in ctx["location"]:
+            location_score = 100.0
+        else:
+            location_score = 40.0
+
+        # Experience alignment (0 to 100)
+        exp_min = job.get("experience_min") or 0
+        est_years = ctx["experience_count"]
+        exp_score = 100.0 if est_years >= exp_min or exp_min <= 1 else 60.0
+
+        overall_score = round(
+            (skill_pct * 0.70)
+            + (role_score * 0.15)
+            + (location_score * 0.10)
+            + (exp_score * 0.05),
+            2,
+        )
+
+        reasons = []
+        if matched_skills:
+            reasons.append(f"Matches {len(matched_skills)} of {len(seen)} required skills")
+        elif candidate_keys:
+            reasons.append("Build the required skills to improve your fit")
+        else:
+            reasons.append("Upload & parse a resume or update your profile for personalized skill matching")
+
+        if "remote" in job_location:
+            reasons.append("Remote friendly")
+        elif ctx["location"] and ctx["location"] in job_location:
+            reasons.append("Matches your preferred location")
+
+        job_id = job["_id"]
+        app_status = ctx["applications"].get(job_id)
+
+        recommendations.append({
+            **job,
+            "match_score": overall_score,
+            "skill_match_percentage": skill_pct,
+            "matched_skills": matched_skills,
+            "missing_skills": missing_skills,
+            "recommendation_reason": " Â· ".join(reasons),
+            "already_applied": job_id in ctx["applications"],
+            "application_status": app_status,
+        })
+
+    recommendations.sort(
+        key=lambda item: (item["match_score"], item["skill_match_percentage"]),
+        reverse=True,
+    )
+
+    return recommendations[:limit]
+
+========================================
+FILE: backend/app/schemas/job.py
+========================================
+from pydantic import BaseModel, Field
+from typing import List, Optional
+
+
+class JobCreateRequest(BaseModel):
+
+    title: str = Field(min_length=2, max_length=100)
+
+    company_name: str = Field(min_length=2, max_length=100)
+
+    description: str = Field(min_length=20, max_length=10000)
+
+    required_skills: List[str] = Field(
+        min_length=1,
+        max_length=30
+    )
+
+    experience_required: str = "Fresher"
+
+    location: str = "Not specified"
+
+    job_type: str = "Full-time"
+
+
+class JobUpdateRequest(BaseModel):
+
+    title: Optional[str] = Field(
+        default=None,
+        min_length=2,
+        max_length=100
+    )
+
+    company_name: Optional[str] = None
+
+    description: Optional[str] = None
+
+    required_skills: Optional[List[str]] = None
+
+    experience_required: Optional[str] = None
+
+    location: Optional[str] = None
+
+    job_type: Optional[str] = None
+
+    status: Optional[str] = None
+
+from pydantic import BaseModel, Field
+from typing import List, Optional
+from datetime import date
+
+
+class JobCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=150)
+    description: str = Field(min_length=20)
+    required_skills: List[str] = Field(
+        min_length=1,
+        max_length=50
+    )
+    experience_min: float = Field(default=0, ge=0)
+    experience_max: Optional[float] = Field(
+        default=None,
+        ge=0
+    )
+    salary_min: Optional[float] = Field(default=None, ge=0)
+    salary_max: Optional[float] = Field(default=None, ge=0)
+    employment_type: str
+    location: str
+    application_deadline: Optional[date] = None
+
+
+class JobUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=3)
+    description: Optional[str] = Field(default=None, min_length=20)
+    required_skills: Optional[List[str]] = None
+    experience_min: Optional[float] = Field(default=None, ge=0)
+    experience_max: Optional[float] = Field(default=None, ge=0)
+    salary_min: Optional[float] = Field(default=None, ge=0)
+    salary_max: Optional[float] = Field(default=None, ge=0)
+    employment_type: Optional[str] = None
+    location: Optional[str] = None
+    application_deadline: Optional[date] = None
+    status: Optional[str] = None
+
+========================================
+FILE: backend/app/routes/job_application.py
+========================================
+import logging
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.config.database import get_database
+from app.schemas.job_application import (
+    JobApplicationCreate,
+    JobApplicationStatusUpdate,
+)
+from app.services.job_application_service import (
+    apply_for_job,
+    get_candidate_applications,
+    get_recruiter_applications,
+    update_application_status,
+)
+from app.services.job_service import get_job_by_id
+from app.services.notification_service import create_notification
+from app.utils.security import get_current_user, require_verified_recruiter
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/applications",
+    tags=["Job Applications"],
+)
+
+
+def require_candidate(current_user: dict = Depends(get_current_user)):
+    if current_user.get("role") != "candidate":
+        raise HTTPException(
+            status_code=403,
+            detail="Candidate access required",
+        )
+    return current_user
+
+
+@router.post("/", status_code=201)
+def submit_application(
+    request: JobApplicationCreate,
+    current_user: dict = Depends(require_candidate),
+):
+    candidate_id = str(current_user["_id"])
+
+    # 1. Validate job.
+    job = get_job_by_id(request.job_id)
+    if not job or job.get("status") != "open":
+        raise HTTPException(
+            status_code=404,
+            detail="Open job not found",
+        )
+
+    # 2. Validate resume ID.
+    if not ObjectId.is_valid(request.resume_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid resume ID",
+        )
+
+    # 3. Verify resume belongs to this candidate.
+    database = get_database()
+    resume = database["resumes"].find_one({
+        "_id": ObjectId(request.resume_id),
+        "user_id": candidate_id,
+    })
+    if resume is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Resume not found",
+        )
+
+    # 4. Create application.
+    try:
+        application_id = apply_for_job(
+            candidate_id,
+            request,
+            job["recruiter_id"],
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+        )
+
+    # 5. Notify candidate.
+    try:
+        create_notification(
+            user_id=candidate_id,
+            notification_type="application_submitted",
+            title="Application Submitted",
+            message="Your application has been submitted successfully.",
+            related_id=application_id,
+        )
+    except Exception:
+        logger.exception("Failed to notify candidate about application")
+
+    # 6. Notify recruiter.
+    try:
+        job_title = job.get("title", "the job")
+        create_notification(
+            user_id=job["recruiter_id"],
+            notification_type="new_application",
+            title="New Job Application",
+            message=f"A candidate applied for {job_title}.",
+            related_id=application_id,
+        )
+    except Exception:
+        logger.exception("Failed to notify recruiter about application")
+
+    return {
+        "message": "Application submitted successfully",
+        "application_id": application_id,
+    }
+
+
+@router.get("/my")
+def read_my_applications(current_user: dict = Depends(require_candidate)):
+    return get_candidate_applications(str(current_user["_id"]))
+
+
+@router.get("/job/{job_id}")
+def read_job_applications(
+    job_id: str,
+    current_user: dict = Depends(require_verified_recruiter),
+):
+    job = get_job_by_id(job_id)
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Job not found",
+        )
+
+    recruiter_id = str(current_user["_id"])
+    if job.get("recruiter_id") != recruiter_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot view applications for this job",
+        )
+
+    return get_recruiter_applications(job_id, recruiter_id)
+
+
+@router.patch("/{application_id}/status")
+def change_application_status(
+    application_id: str,
+    request: JobApplicationStatusUpdate,
+    current_user: dict = Depends(require_verified_recruiter),
+):
+    if not ObjectId.is_valid(application_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid application ID",
+        )
+
+    recruiter_id = str(current_user["_id"])
+    database = get_database()
+
+    application = database["job_applications"].find_one({
+        "_id": ObjectId(application_id),
+    })
+    if application is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Application not found",
+        )
+
+    if application.get("recruiter_id") != recruiter_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot update this application",
+        )
+
+    try:
+        updated = update_application_status(
+            application_id=application_id,
+            recruiter_id=recruiter_id,
+            status=request.status,
+            recruiter_notes=request.recruiter_notes,
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        )
+
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail="Application not found",
+        )
+
+    # Notify candidate about status update.
+    try:
+        if request.status == "interview_scheduled":
+            notification_type = "interview_scheduled"
+            title = "Interview Scheduled"
+            message = (
+                "Your job application has moved to the interview stage. "
+                "Please check the platform for interview details."
+            )
+        else:
+            notification_type = "application_status_updated"
+            title = "Application Status Updated"
+            message = f"Your application status is now: {request.status}."
+
+        create_notification(
+            user_id=application["candidate_id"],
+            notification_type=notification_type,
+            title=title,
+            message=message,
+            related_id=application_id,
+        )
+    except Exception:
+        logger.exception("Failed to notify candidate about application status")
+
+    return {"message": "Application status updated successfully"}
+
+========================================
+FILE: backend/app/schemas/job_application.py
+========================================
+
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
+
+
+class JobApplicationCreate(BaseModel):
+
+    job_id: str = Field(
+        min_length=24,
+        max_length=24
+    )
+
+    resume_id: str = Field(
+        min_length=24,
+        max_length=24
+    )
+
+    cover_letter: Optional[str] = Field(
+        default=None,
+        max_length=5000
+    )
+
+
+class JobApplicationStatusUpdate(BaseModel):
+
+    status: Literal[
+        "applied",
+        "under_review",
+        "shortlisted",
+        "rejected",
+        "interview_scheduled",
+        "hired"
+    ]
+
+    recruiter_notes: Optional[str] = Field(
+        default=None,
+        max_length=5000
+    )
+
+
+========================================
+FILE: backend/app/routes/recruiter.py
+========================================
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.utils.security import get_current_user
+
+from app.schemas.recruiter import (
+    RecruiterProfileUpdate,
+    RecruiterProfileResponse
+)
+
+from app.services.recruiter_service import (
+    create_recruiter_profile,
+    get_recruiter_profile,
+    update_recruiter_profile
+)
+
+
+router = APIRouter(
+    prefix="/recruiter",
+    tags=["Recruiter Profile"]
+)
+
+
+def require_recruiter(current_user):
+    if current_user.get("role") != "recruiter":
+        raise HTTPException(
+            status_code=403,
+            detail="Recruiter access required"
+        )
+
+    return current_user
+
+
+@router.post(
+    "/profile",
+    response_model=RecruiterProfileResponse,
+    status_code=201
+)
+def create_profile(
+    request: RecruiterProfileUpdate,
+    current_user: dict = Depends(get_current_user)
+):
+    recruiter = require_recruiter(current_user)
+
+    existing = get_recruiter_profile(str(recruiter["_id"]))
+
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="Recruiter profile already exists"
+        )
+
+    return create_recruiter_profile(
+        str(recruiter["_id"]),
+        request
+    )
+
+
+@router.get(
+    "/profile",
+    response_model=RecruiterProfileResponse
+)
+def read_profile(
+    current_user: dict = Depends(get_current_user)
+):
+    recruiter = require_recruiter(current_user)
+
+    profile = get_recruiter_profile(str(recruiter["_id"]))
+
+    if not profile:
+        raise HTTPException(
+            status_code=404,
+            detail="Recruiter profile not found"
+        )
+
+    return profile
+
+
+@router.put(
+    "/profile",
+    response_model=RecruiterProfileResponse
+)
+def edit_profile(
+    request: RecruiterProfileUpdate,
+    current_user: dict = Depends(get_current_user)
+):
+    recruiter = require_recruiter(current_user)
+
+    profile = update_recruiter_profile(
+        str(recruiter["_id"]),
+        request
+    )
+
+    if not profile:
+        raise HTTPException(
+            status_code=404,
+            detail="Recruiter profile not found"
+        )
+
+    return profile
+
+
+========================================
+FILE: backend/app/schemas/recruiter.py
+========================================
+from pydantic import BaseModel, Field, HttpUrl
+from typing import Optional
+
+
+class RecruiterProfileUpdate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=100)
+    company_name: str = Field(min_length=2, max_length=150)
+    designation: str = Field(min_length=2, max_length=100)
+
+    company_website: Optional[HttpUrl] = None
+    company_description: Optional[str] = None
+    location: Optional[str] = None
+    contact_email: Optional[str] = None
+
+
+class RecruiterProfileResponse(BaseModel):
+    id: str
+    user_id: str
+    full_name: str
+    company_name: str
+    designation: str
+    company_website: Optional[str] = None
+    company_description: Optional[str] = None
+    location: Optional[str] = None
+    contact_email: Optional[str] = None
+    verification_status: str
+
+========================================
+FILE: backend/app/routes/recruiter_dashboard.py
+========================================
+
+from fastapi import APIRouter, Depends
+
+from app.utils.security import require_verified_recruiter
+
+from app.services.recruiter_dashboard_service import (
+    get_recruiter_dashboard
+)
+
+router = APIRouter(
+    prefix="/recruiter/dashboard",
+    tags=["Recruiter Dashboard"]
+)
+
+
+@router.get("/")
+def read_recruiter_dashboard(
+    current_user: dict = Depends(require_verified_recruiter)
+):
+    return get_recruiter_dashboard(
+        str(current_user["_id"])
+    )
+
+
+========================================
+FILE: frontend/src/pages/Jobs.jsx
+========================================
+FILE DOES NOT EXIST
+
+========================================
+FILE: frontend/src/pages/RecruiterDashboard.jsx
+========================================
+import { useEffect, useState } from "react";
+import api from "../api/axios";
+import { useAuth } from "../context/AuthContext";
+
+const APPLICATION_STATUSES = [
+  "applied",
+  "under_review",
+  "shortlisted",
+  "rejected",
+  "interview_scheduled",
+  "hired",
+];
+
+function RecruiterDashboard() {
+  const { user } = useAuth();
+
+  const [activeTab, setActiveTab] = useState("overview");
+  const [profile, setProfile] = useState(null);
+  const [profileMissing, setProfileMissing] = useState(false);
+
+  const [dashboard, setDashboard] = useState(null);
+  const [jobs, setJobs] = useState([]);
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [applicants, setApplicants] = useState([]);
+  const [candidateDetail, setCandidateDetail] = useState(null);
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  // Recruiter profile form
+  const [fullName, setFullName] = useState(user?.name || "");
+  const [companyName, setCompanyName] = useState("");
+  const [designation, setDesignation] = useState("");
+  const [companyWebsite, setCompanyWebsite] = useState("");
+  const [companyDescription, setCompanyDescription] = useState("");
+  const [location, setLocation] = useState("");
+  const [contactEmail, setContactEmail] = useState(user?.email || "");
+
+  // New job form
+  const [jobTitle, setJobTitle] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
+  const [jobSkills, setJobSkills] = useState("");
+  const [expMin, setExpMin] = useState(0);
+  const [expMax, setExpMax] = useState(2);
+  const [salaryMin, setSalaryMin] = useState("");
+  const [salaryMax, setSalaryMax] = useState("");
+  const [employmentType, setEmploymentType] = useState("Full-time");
+  const [jobLocation, setJobLocation] = useState("Hyderabad / Hybrid");
+  const [deadline, setDeadline] = useState("");
+
+  // Application status update form
+  const [nextStatus, setNextStatus] = useState("under_review");
+  const [recruiterNotes, setRecruiterNotes] = useState("");
+
+  useEffect(() => {
+    loadRecruiterWorkspace();
+  }, []);
+
+  async function loadRecruiterWorkspace() {
+    setLoading(true);
+    setError("");
+    try {
+      const profileRes = await api.get("/recruiter/profile");
+      const prof = profileRes.data;
+      setProfile(prof);
+      setProfileMissing(false);
+      setFullName(prof.full_name || "");
+      setCompanyName(prof.company_name || "");
+      setDesignation(prof.designation || "");
+      setCompanyWebsite(prof.company_website || "");
+      setCompanyDescription(prof.company_description || "");
+      setLocation(prof.location || "");
+      setContactEmail(prof.contact_email || "");
+
+      if (prof.verification_status === "verified") {
+        const [dashRes, jobsRes] = await Promise.all([
+          api.get("/recruiter/dashboard/"),
+          api.get("/jobs/my"),
+        ]);
+        setDashboard(dashRes.data);
+        setJobs(Array.isArray(jobsRes.data) ? jobsRes.data : []);
+      }
+    } catch (err) {
+      if (err.response?.status === 404) {
+        setProfile(null);
+        setProfileMissing(true);
+        setActiveTab("profile");
+      } else {
+        setError(
+          err.response?.data?.detail || "Unable to load recruiter workspace."
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveProfile(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    const payload = {
+      full_name: fullName.trim(),
+      company_name: companyName.trim(),
+      designation: designation.trim(),
+      company_website: companyWebsite.trim() || null,
+      company_description: companyDescription.trim() || null,
+      location: location.trim() || null,
+      contact_email: contactEmail.trim() || null,
+    };
+
+    try {
+      if (profileMissing) {
+        await api.post("/recruiter/profile", payload);
+        setMessage(
+          "Recruiter profile submitted for administrator verification."
+        );
+      } else {
+        await api.put("/recruiter/profile", payload);
+        setMessage(
+          "Recruiter profile updated and submitted for verification."
+        );
+      }
+      await loadRecruiterWorkspace();
+    } catch (err) {
+      setError(
+        err.response?.data?.detail || "Unable to save recruiter profile."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateJob(event) {
+    event.preventDefault();
+    const requiredSkills = jobSkills
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (requiredSkills.length === 0) {
+      setError("Enter at least one required skill.");
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await api.post("/jobs/", {
+        title: jobTitle.trim(),
+        description: jobDescription.trim(),
+        required_skills: requiredSkills,
+        experience_min: Number(expMin) || 0,
+        experience_max: expMax !== "" ? Number(expMax) : null,
+        salary_min: salaryMin !== "" ? Number(salaryMin) : null,
+        salary_max: salaryMax !== "" ? Number(salaryMax) : null,
+        employment_type: employmentType,
+        location: jobLocation.trim(),
+        application_deadline: deadline || null,
+      });
+
+      setMessage("Job posting published successfully!");
+      setJobTitle("");
+      setJobDescription("");
+      setJobSkills("");
+      setDeadline("");
+      setActiveTab("jobs");
+      await loadRecruiterWorkspace();
+    } catch (err) {
+      setError(err.response?.data?.detail || "Unable to publish job.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleJobStatus(job) {
+    const next = job.status === "open" ? "closed" : "open";
+    setError("");
+    setMessage("");
+    try {
+      await api.put(`/jobs/${job._id}`, { status: next });
+      setMessage(`Job "${job.title}" marked as ${next}.`);
+      await loadRecruiterWorkspace();
+    } catch (err) {
+      setError(err.response?.data?.detail || "Unable to update job status.");
+    }
+  }
+
+  async function loadJobApplicants(job, filterStatus = statusFilter) {
+    setSelectedJob(job);
+    setCandidateDetail(null);
+    setError("");
+    try {
+      const params = {};
+      if (filterStatus) params.status = filterStatus;
+      const res = await api.get(`/recruiter/candidates/job/${job._id}`, {
+        params,
+      });
+      setApplicants(Array.isArray(res.data) ? res.data : []);
+      setActiveTab("applicants");
+    } catch (err) {
+      setError(
+        err.response?.data?.detail || "Unable to load applicants for this job."
+      );
+    }
+  }
+
+  async function openCandidateDetail(applicationId) {
+    setError("");
+    try {
+      const res = await api.get(
+        `/recruiter/candidates/application/${applicationId}`
+      );
+      setCandidateDetail(res.data);
+      setNextStatus(res.data.application?.status || "under_review");
+      setRecruiterNotes("");
+    } catch (err) {
+      setError(
+        err.response?.data?.detail || "Unable to load candidate details."
+      );
+    }
+  }
+
+  async function handleDownloadResume(applicationId, filename) {
+    try {
+      const res = await api.get(
+        `/recruiter/candidates/application/${applicationId}/resume`,
+        { responseType: "blob" }
+      );
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", filename || "candidate-resume.pdf");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(
+        err.response?.data?.detail || "Unable to download candidate resume."
+      );
+    }
+  }
+
+  async function handleUpdateApplicationStatus(event) {
+    event.preventDefault();
+    if (!candidateDetail?.application?.id) return;
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      await api.patch(
+        `/applications/${candidateDetail.application.id}/status`,
+        {
+          status: nextStatus,
+          recruiter_notes: recruiterNotes.trim() || null,
+        }
+      );
+      setMessage("Application status updated and candidate notified.");
+      await openCandidateDetail(candidateDetail.application.id);
+      if (selectedJob) {
+        await loadJobApplicants(selectedJob, statusFilter);
+      }
+      await loadRecruiterWorkspace();
+    } catch (err) {
+      setError(
+        err.response?.data?.detail || "Unable to update application status."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const isVerified = profile?.verification_status === "verified";
+
+  return (
+    <div className="cp-page">
+      <section className="cp-header">
+        <div>
+          <p className="eyebrow">RECRUITER WORKSPACE</p>
+          <h1>
+            {profile?.company_name
+              ? `${profile.company_name} Recruitment`
+              : "Recruiter Dashboard"}
+          </h1>
+          <p>
+            Manage your company profile, publish job openings, review candidate
+            resumes and skill profiles, and track hiring pipelines.
+          </p>
+        </div>
+
+        <div className="cp-actions">
+          {profile && (
+            <span className={`cp-badge ${profile.verification_status}`}>
+              Verification: {profile.verification_status}
+            </span>
+          )}
+          <button
+            type="button"
+            className="refresh-button"
+            onClick={loadRecruiterWorkspace}
+            disabled={loading}
+          >
+            {loading ? "Loading..." : "â†» Refresh"}
+          </button>
+        </div>
+      </section>
+
+      {!loading && !isVerified && (
+        <div
+          className={`resume-alert ${
+            profile?.verification_status === "rejected"
+              ? "resume-alert-error"
+              : ""
+          }`}
+          style={{
+            background:
+              profile?.verification_status === "rejected"
+                ? "#fff0f0"
+                : "#fff8e8",
+            color:
+              profile?.verification_status === "rejected"
+                ? "#b91c1c"
+                : "#92400e",
+            marginBottom: 18,
+          }}
+        >
+          {profileMissing
+            ? "Complete and submit your recruiter profile below to request administrator verification."
+            : profile?.verification_status === "rejected"
+            ? "Your verification request was rejected. Update your recruiter profile details to resubmit."
+            : "Your recruiter profile is pending administrator verification. Job posting and candidate review unlock once verified."}
+        </div>
+      )}
+
+      <div className="cp-tabs">
+        {isVerified && (
+          <>
+            <button
+              type="button"
+              className={`cp-tab ${activeTab === "overview" ? "active" : ""}`}
+              onClick={() => setActiveTab("overview")}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              className={`cp-tab ${activeTab === "jobs" ? "active" : ""}`}
+              onClick={() => setActiveTab("jobs")}
+            >
+              My Jobs ({jobs.length})
+            </button>
+            <button
+              type="button"
+              className={`cp-tab ${activeTab === "post" ? "active" : ""}`}
+              onClick={() => setActiveTab("post")}
+            >
+              + Post Job
+            </button>
+            {selectedJob && (
+              <button
+                type="button"
+                className={`cp-tab ${
+                  activeTab === "applicants" ? "active" : ""
+                }`}
+                onClick={() => setActiveTab("applicants")}
+              >
+                Applicants ({applicants.length})
+              </button>
+            )}
+          </>
+        )}
+        <button
+          type="button"
+          className={`cp-tab ${activeTab === "profile" ? "active" : ""}`}
+          onClick={() => setActiveTab("profile")}
+        >
+          Recruiter Profile
+        </button>
+      </div>
+
+      {error && <div className="resume-alert resume-alert-error">{error}</div>}
+      {message && (
+        <div className="resume-alert resume-alert-success">{message}</div>
+      )}
+
+      {loading ? (
+        <div className="cp-card">Loading recruiter workspace...</div>
+      ) : activeTab === "overview" && isVerified ? (
+        <>
+          <section className="stats-grid" style={{ marginBottom: 22 }}>
+            <article className="stat-card">
+              <div className="module-icon purple">ðŸ’¼</div>
+              <div>
+                <p>Total Jobs</p>
+                <h3>{dashboard?.total_jobs ?? 0}</h3>
+              </div>
+            </article>
+            <article className="stat-card">
+              <div className="module-icon green">ðŸŸ¢</div>
+              <div>
+                <p>Open Jobs</p>
+                <h3>{dashboard?.open_jobs ?? 0}</h3>
+              </div>
+            </article>
+            <article className="stat-card">
+              <div className="module-icon orange">ðŸ”’</div>
+              <div>
+                <p>Closed Jobs</p>
+                <h3>{dashboard?.closed_jobs ?? 0}</h3>
+              </div>
+            </article>
+            <article className="stat-card">
+              <div className="module-icon blue">ðŸ“¨</div>
+              <div>
+                <p>Total Applications</p>
+                <h3>{dashboard?.total_applications ?? 0}</h3>
+              </div>
+            </article>
+          </section>
+
+          <section className="cp-card">
+            <h2>Pipeline Breakdown</h2>
+            <div className="application-status-grid">
+              {Object.entries(
+                dashboard?.application_status_counts || {}
+              ).map(([status, count]) => (
+                <div className="application-status" key={status}>
+                  <span>{status.replaceAll("_", " ")}</span>
+                  <strong>{count}</strong>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="cp-card">
+            <h2>Recent Applications</h2>
+            {!dashboard?.recent_applications?.length ? (
+              <p className="cp-muted">No applications received yet.</p>
+            ) : (
+              <div className="cp-table-wrap">
+                <table className="cp-table">
+                  <thead>
+                    <tr>
+                      <th>Candidate</th>
+                      <th>Job</th>
+                      <th>Status</th>
+                      <th>Applied</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dashboard.recent_applications.map((item) => (
+                      <tr key={item.application_id}>
+                        <td>
+                          <strong>
+                            {item.candidate_name || item.candidate_id}
+                          </strong>
+                          {item.candidate_email && (
+                            <div className="cp-muted">
+                              {item.candidate_email}
+                            </div>
+                          )}
+                        </td>
+                        <td>{item.job_title || item.job_id}</td>
+                        <td>
+                          <span className={`cp-badge ${item.status}`}>
+                            {item.status.replaceAll("_", " ")}
+                          </span>
+                        </td>
+                        <td>
+                          {item.applied_at
+                            ? new Date(item.applied_at).toLocaleDateString()
+                            : "â€”"}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="cp-secondary-btn"
+                            onClick={() => {
+                              setActiveTab("applicants");
+                              openCandidateDetail(item.application_id);
+                            }}
+                          >
+                            Review
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      ) : activeTab === "jobs" && isVerified ? (
+        <section className="cp-card">
+          <h2>My Job Postings</h2>
+          {jobs.length === 0 ? (
+            <p className="cp-muted">
+              You haven&apos;t posted any jobs yet. Click &quot;+ Post Job&quot;
+              to create your first listing.
+            </p>
+          ) : (
+            <div className="cp-grid-2">
+              {jobs.map((job) => (
+                <article className="cp-item-card" key={job._id}>
+                  <div className="cp-row-between">
+                    <span className={`cp-badge ${job.status}`}>
+                      {job.status}
+                    </span>
+                    <span className="cp-muted">{job.location}</span>
+                  </div>
+                  <h3 style={{ margin: "4px 0" }}>{job.title}</h3>
+                  <p className="cp-muted" style={{ margin: 0 }}>
+                    {job.description?.slice(0, 140)}
+                    {(job.description?.length || 0) > 140 ? "..." : ""}
+                  </p>
+                  <div className="skill-tags">
+                    {(job.required_skills || []).map((s) => (
+                      <span key={s}>{s}</span>
+                    ))}
+                  </div>
+                  <div className="cp-row-between" style={{ marginTop: "auto" }}>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={() => loadJobApplicants(job, "")}
+                    >
+                      View Applicants
+                    </button>
+                    <button
+                      type="button"
+                      className="cp-secondary-btn"
+                      onClick={() => toggleJobStatus(job)}
+                    >
+                      {job.status === "open" ? "Close Job" : "Reopen Job"}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : activeTab === "post" && isVerified ? (
+        <section className="cp-card">
+          <h2>Publish a New Job</h2>
+          <form className="cp-form" onSubmit={handleCreateJob}>
+            <div className="cp-form-grid">
+              <div className="cp-field">
+                <label htmlFor="job-title">Job Title</label>
+                <input
+                  id="job-title"
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="e.g. Junior Software Engineer"
+                  minLength={3}
+                  maxLength={150}
+                  required
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="job-location">Location</label>
+                <input
+                  id="job-location"
+                  value={jobLocation}
+                  onChange={(e) => setJobLocation(e.target.value)}
+                  placeholder="Bengaluru / Remote"
+                  required
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="job-type">Employment Type</label>
+                <select
+                  id="job-type"
+                  value={employmentType}
+                  onChange={(e) => setEmploymentType(e.target.value)}
+                >
+                  <option value="Full-time">Full-time</option>
+                  <option value="Internship">Internship</option>
+                  <option value="Contract">Contract</option>
+                  <option value="Part-time">Part-time</option>
+                </select>
+              </div>
+              <div className="cp-field">
+                <label htmlFor="job-skills">
+                  Required Skills (comma-separated)
+                </label>
+                <input
+                  id="job-skills"
+                  value={jobSkills}
+                  onChange={(e) => setJobSkills(e.target.value)}
+                  placeholder="Python, FastAPI, MongoDB, React"
+                  required
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="exp-min">Min Experience (years)</label>
+                <input
+                  id="exp-min"
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={expMin}
+                  onChange={(e) => setExpMin(e.target.value)}
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="exp-max">Max Experience (years)</label>
+                <input
+                  id="exp-max"
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={expMax}
+                  onChange={(e) => setExpMax(e.target.value)}
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="sal-min">Min Salary (optional)</label>
+                <input
+                  id="sal-min"
+                  type="number"
+                  min={0}
+                  value={salaryMin}
+                  onChange={(e) => setSalaryMin(e.target.value)}
+                  placeholder="500000"
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="sal-max">Max Salary (optional)</label>
+                <input
+                  id="sal-max"
+                  type="number"
+                  min={0}
+                  value={salaryMax}
+                  onChange={(e) => setSalaryMax(e.target.value)}
+                  placeholder="900000"
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="job-deadline">
+                  Application Deadline (optional)
+                </label>
+                <input
+                  id="job-deadline"
+                  type="date"
+                  value={deadline}
+                  onChange={(e) => setDeadline(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="cp-field">
+              <label htmlFor="job-desc">Job Description</label>
+              <textarea
+                id="job-desc"
+                rows={5}
+                value={jobDescription}
+                onChange={(e) => setJobDescription(e.target.value)}
+                placeholder="Describe responsibilities, tech stack, and qualifications (min 20 chars)..."
+                minLength={20}
+                required
+              />
+            </div>
+
+            <div>
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={saving}
+              >
+                {saving ? "Publishing..." : "Publish Job"}
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : activeTab === "applicants" && isVerified ? (
+        <div className="cp-grid-2">
+          <section className="cp-card">
+            <div className="cp-row-between">
+              <div>
+                <h2>Applicants</h2>
+                <p className="cp-muted">
+                  {selectedJob
+                    ? `${selectedJob.title} (${selectedJob.company_name})`
+                    : "Selected application"}
+                </p>
+              </div>
+              {selectedJob && (
+                <select
+                  aria-label="Filter applicants by status"
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    loadJobApplicants(selectedJob, e.target.value);
+                  }}
+                >
+                  <option value="">All Statuses</option>
+                  {APPLICATION_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {st.replaceAll("_", " ")}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {applicants.length === 0 ? (
+              <p className="cp-muted">
+                No applicants match this filter for the selected job.
+              </p>
+            ) : (
+              <div style={{ display: "grid", gap: 10 }}>
+                {applicants.map((app) => (
+                  <div className="cp-subbox cp-row-between" key={app.application_id}>
+                    <div>
+                      <strong>{app.candidate_name || app.candidate_id}</strong>
+                      <div className="cp-muted">{app.candidate_email}</div>
+                      <span
+                        className={`cp-badge ${app.status}`}
+                        style={{ marginTop: 6 }}
+                      >
+                        {app.status.replaceAll("_", " ")}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="cp-secondary-btn"
+                      onClick={() => openCandidateDetail(app.application_id)}
+                    >
+                      Inspect
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="cp-card">
+            <h2>Candidate Evaluation &amp; Decision</h2>
+            {!candidateDetail ? (
+              <p className="cp-muted">
+                Select an applicant to view their parsed resume, skill profile,
+                and update their application status.
+              </p>
+            ) : (
+              <>
+                <div className="cp-subbox">
+                  <strong>{candidateDetail.candidate?.name}</strong>
+                  <div className="cp-muted">
+                    {candidateDetail.candidate?.email}
+                  </div>
+                  <p className="cp-muted" style={{ marginTop: 8 }}>
+                    Job: {candidateDetail.job?.title} Â· Current status:{" "}
+                    <span
+                      className={`cp-badge ${candidateDetail.application?.status}`}
+                    >
+                      {candidateDetail.application?.status?.replaceAll(
+                        "_",
+                        " "
+                      )}
+                    </span>
+                  </p>
+                  {candidateDetail.application?.cover_letter && (
+                    <p className="cp-muted">
+                      <strong>Cover Letter:</strong>{" "}
+                      {candidateDetail.application.cover_letter}
+                    </p>
+                  )}
+                </div>
+
+                {candidateDetail.resume && (
+                  <div className="cp-subbox cp-row-between">
+                    <div>
+                      <strong>Resume File</strong>
+                      <div className="cp-muted">
+                        {candidateDetail.resume.filename || "Resume"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="cp-secondary-btn"
+                      onClick={() =>
+                        handleDownloadResume(
+                          candidateDetail.application.id,
+                          candidateDetail.resume.filename
+                        )
+                      }
+                    >
+                      Download Resume
+                    </button>
+                  </div>
+                )}
+
+                {candidateDetail.parsed_resume?.skills?.length > 0 && (
+                  <div style={{ marginBottom: 14 }}>
+                    <h3>Parsed Resume Skills</h3>
+                    <div className="skill-tags">
+                      {candidateDetail.parsed_resume.skills.map((skill) => (
+                        <span key={skill}>{skill}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {candidateDetail.skill_profile && (
+                  <div className="cp-subbox">
+                    <strong>
+                      Platform Skill Score:{" "}
+                      {candidateDetail.skill_profile.overall_score != null
+                        ? `${candidateDetail.skill_profile.overall_score}%`
+                        : "Not yet assessed"}
+                    </strong>
+                    <div className="skill-tags" style={{ marginTop: 8 }}>
+                      {(candidateDetail.skill_profile.skills || [])
+                        .slice(0, 10)
+                        .map((sk) => (
+                          <span key={sk.skill_name}>
+                            {sk.skill_name}
+                            {sk.score != null ? ` (${sk.score}%)` : ""}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                <form
+                  className="cp-form"
+                  onSubmit={handleUpdateApplicationStatus}
+                  style={{ marginTop: 14 }}
+                >
+                  <div className="cp-field">
+                    <label htmlFor="app-status">Update Status</label>
+                    <select
+                      id="app-status"
+                      value={nextStatus}
+                      onChange={(e) => setNextStatus(e.target.value)}
+                    >
+                      {APPLICATION_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {st.replaceAll("_", " ")}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="cp-field">
+                    <label htmlFor="app-notes">Recruiter Notes</label>
+                    <textarea
+                      id="app-notes"
+                      rows={3}
+                      value={recruiterNotes}
+                      onChange={(e) => setRecruiterNotes(e.target.value)}
+                      placeholder="Optional interview schedule or feedback notes..."
+                      maxLength={1000}
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={saving}
+                  >
+                    {saving ? "Updating..." : "Update Application Status"}
+                  </button>
+                </form>
+              </>
+            )}
+          </section>
+        </div>
+      ) : (
+        <section className="cp-card">
+          <h2>
+            {profileMissing
+              ? "Create Recruiter Profile"
+              : "Update Recruiter Profile"}
+          </h2>
+          <p className="cp-muted">
+            Note: Submitting or updating your profile sets verification status
+            to pending until reviewed by an administrator.
+          </p>
+
+          <form className="cp-form" onSubmit={handleSaveProfile}>
+            <div className="cp-form-grid">
+              <div className="cp-field">
+                <label htmlFor="rec-name">Full Name</label>
+                <input
+                  id="rec-name"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  minLength={2}
+                  maxLength={100}
+                  required
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="rec-company">Company Name</label>
+                <input
+                  id="rec-company"
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  minLength={2}
+                  maxLength={150}
+                  required
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="rec-designation">Designation</label>
+                <input
+                  id="rec-designation"
+                  value={designation}
+                  onChange={(e) => setDesignation(e.target.value)}
+                  placeholder="Technical Recruiter / HR Lead"
+                  minLength={2}
+                  maxLength={100}
+                  required
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="rec-email">Contact Email</label>
+                <input
+                  id="rec-email"
+                  type="email"
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="rec-website">Company Website (https://...)</label>
+                <input
+                  id="rec-website"
+                  type="url"
+                  value={companyWebsite}
+                  onChange={(e) => setCompanyWebsite(e.target.value)}
+                  placeholder="https://company.com"
+                />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="rec-location">Company Location</label>
+                <input
+                  id="rec-location"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="Hyderabad, India"
+                />
+              </div>
+            </div>
+
+            <div className="cp-field">
+              <label htmlFor="rec-desc">Company Description</label>
+              <textarea
+                id="rec-desc"
+                rows={4}
+                value={companyDescription}
+                onChange={(e) => setCompanyDescription(e.target.value)}
+                placeholder="Briefly describe your company and hiring focus..."
+              />
+            </div>
+
+            <div>
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={saving}
+              >
+                {saving
+                  ? "Saving..."
+                  : profileMissing
+                  ? "Submit for Verification"
+                  : "Save Recruiter Profile"}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default RecruiterDashboard;
+
+
+========================================
+FILE: frontend/src/pages/RecruiterProfile.jsx
+========================================
+FILE DOES NOT EXIST
+
+========================================
+FILE: frontend/src/App.jsx
+========================================
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+} from "react-router-dom";
+
+import Dashboard from "./pages/Dashboard";
+import Interview from "./pages/Interview";
+import Login from "./pages/Login";
+import Register from "./pages/Register";
+import Resume from "./pages/Resume";
+import CodingPractice from "./pages/CodingPractice";
+import CompanyRoadmaps from "./pages/CompanyRoadmaps";
+import Profile from "./pages/Profile";
+import SkillAnalysis from "./pages/SkillAnalysis";
+import JobRecommendations from "./pages/JobRecommendations";
+import Notifications from "./pages/Notifications";
+import RecruiterDashboard from "./pages/RecruiterDashboard";
+import AdminDashboard from "./pages/AdminDashboard";
+
+import ProtectedRoute from "./components/ProtectedRoute";
+import MainLayout from "./layouts/MainLayout";
+
+import "./App.css";
+
+function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        {/* Public routes */}
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+
+        {/* Protected candidate routes */}
+        <Route element={<ProtectedRoute allowedRoles={["candidate"]} />}>
+          <Route element={<MainLayout />}>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/profile" element={<Profile />} />
+            <Route path="/interview" element={<Interview />} />
+            <Route path="/resumes" element={<Resume />} />
+            <Route path="/coding-practice" element={<CodingPractice />} />
+            <Route path="/skill-analysis" element={<SkillAnalysis />} />
+            <Route path="/jobs" element={<JobRecommendations />} />
+          </Route>
+        </Route>
+
+        {/* Protected recruiter routes */}
+        <Route element={<ProtectedRoute allowedRoles={["recruiter"]} />}>
+          <Route element={<MainLayout />}>
+            <Route path="/recruiter" element={<RecruiterDashboard />} />
+          </Route>
+        </Route>
+
+        {/* Protected admin routes */}
+        <Route element={<ProtectedRoute allowedRoles={["admin"]} />}>
+          <Route element={<MainLayout />}>
+            <Route path="/admin" element={<AdminDashboard />} />
+          </Route>
+        </Route>
+
+        {/* Shared authenticated routes */}
+        <Route
+          element={
+            <ProtectedRoute allowedRoles={["candidate", "admin"]} />
+          }
+        >
+          <Route element={<MainLayout />}>
+            <Route path="/company-roadmaps" element={<CompanyRoadmaps />} />
+          </Route>
+        </Route>
+
+        <Route
+          element={
+            <ProtectedRoute
+              allowedRoles={["candidate", "recruiter", "admin"]}
+            />
+          }
+        >
+          <Route element={<MainLayout />}>
+            <Route path="/notifications" element={<Notifications />} />
+          </Route>
+        </Route>
+
+        {/* Unknown routes */}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+export default App;
+
