@@ -5,6 +5,11 @@ from bson import ObjectId
 
 import app.config.database as database_module
 
+import logging
+
+from app.services.notification_service import create_notification
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_VERIFICATION_STATUSES = {
     "verified",
@@ -43,12 +48,12 @@ def get_pending_recruiters():
     return result
 
 
+
 def update_recruiter_verification(
     user_id,
     verification_status,
     admin_notes=None
 ):
-
     if verification_status not in ALLOWED_VERIFICATION_STATUSES:
         raise ValueError("Invalid recruiter verification status")
 
@@ -60,7 +65,6 @@ def update_recruiter_verification(
     users_collection = database["users"]
     recruiter_collection = database["recruiter_profiles"]
 
-    # Confirm that the target account exists and is a recruiter.
     user = users_collection.find_one({
         "_id": ObjectId(user_id),
         "role": "recruiter"
@@ -69,28 +73,72 @@ def update_recruiter_verification(
     if not user:
         return None
 
+    profile = recruiter_collection.find_one({
+        "user_id": user_id
+    })
+
+    if not profile:
+        return None
+
     current_time = datetime.now(timezone.utc)
 
-    update_fields = {
-        "verification_status": verification_status,
-        "admin_notes": admin_notes,
-        "verified_at": (
-            current_time
-            if verification_status == "verified"
-            else None
-        )
-    }
-
     result = recruiter_collection.update_one(
-        {"user_id": user_id},
-        {"$set": update_fields}
+        {
+            "user_id": user_id,
+            "verification_status": "pending"
+        },
+        {
+            "$set": {
+                "verification_status": verification_status,
+                "admin_notes": admin_notes,
+                "verified_at": (
+                    current_time
+                    if verification_status == "verified"
+                    else None
+                ),
+                "updated_at": current_time
+            }
+        }
     )
 
     if result.matched_count == 0:
-        return None
+        raise ValueError(
+            "Only pending recruiter profiles can be reviewed."
+        )
+
+    if verification_status == "verified":
+        notification_title = "Recruiter Verification Approved"
+
+        notification_message = (
+            "Your recruiter profile has been approved. "
+            "You can now publish jobs and manage applications "
+            "while your account remains active and verified."
+        )
+    else:
+        notification_title = "Recruiter Verification Rejected"
+
+        notification_message = (
+            "Your recruiter profile verification was declined. "
+            "Please review your company profile and submit it again."
+        )
+
+    try:
+        create_notification(
+            user_id=user_id,
+            notification_type=f"recruiter_{verification_status}",
+            title=notification_title,
+            message=notification_message,
+            related_id=str(profile["_id"])
+        )
+
+    except Exception:
+        logger.exception(
+            "Failed to create recruiter verification notification"
+        )
 
     return {
         "user_id": user_id,
         "verification_status": verification_status,
         "admin_notes": admin_notes
     }
+

@@ -22,6 +22,8 @@ import AdminDashboard from "./pages/AdminDashboard";
 import ProtectedRoute from "./components/ProtectedRoute";
 import MainLayout from "./layouts/MainLayout";
 
+import PerformanceReport from "./pages/PerformanceReport";
+
 import "./App.css";
 
 function App() {
@@ -42,6 +44,7 @@ function App() {
             <Route path="/coding-practice" element={<CodingPractice />} />
             <Route path="/skill-analysis" element={<SkillAnalysis />} />
             <Route path="/jobs" element={<JobRecommendations />} />
+            <Route path="/performance-report" element={<PerformanceReport />} />
           </Route>
         </Route>
 

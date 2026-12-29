@@ -59,30 +59,70 @@ def update_user_status(user_id, is_active):
     }
 
 
+
 def get_platform_statistics():
-    users = get_user_collection()
+    database = database_module.get_database()
 
-    recruiter_count = users.count_documents({
-        "role": "recruiter"
-    })
-
-    candidate_count = users.count_documents({
-        "role": "candidate"
-    })
-
-    admin_count = users.count_documents({
-        "role": "admin"
-    })
+    users = database["users"]
+    recruiters = database["recruiter_profiles"]
+    jobs = database["job_posts"]
+    applications = database["job_applications"]
+    interviews = database["interview_sessions"]
+    submissions = database["coding_submissions"]
 
     return {
         "total_users": users.count_documents({}),
-        "total_candidates": candidate_count,
-        "total_recruiters": recruiter_count,
-        "total_admins": admin_count,
-        "active_users": users.count_documents({
-            "is_active": True
+
+        "total_candidates": users.count_documents({
+            "role": "candidate"
         }),
+
+        "total_recruiters": users.count_documents({
+            "role": "recruiter"
+        }),
+
+        "total_admins": users.count_documents({
+            "role": "admin"
+        }),
+
+        "active_users": users.count_documents({
+            "is_active": {"$ne": False}
+        }),
+
         "inactive_users": users.count_documents({
             "is_active": False
-        })
+        }),
+
+        "pending_recruiters": recruiters.count_documents({
+            "verification_status": "pending"
+        }),
+
+        "verified_recruiters": recruiters.count_documents({
+            "verification_status": "verified"
+        }),
+
+        "rejected_recruiters": recruiters.count_documents({
+            "verification_status": "rejected"
+        }),
+
+        "total_jobs": jobs.count_documents({}),
+
+        "open_jobs": jobs.count_documents({
+            "status": "open"
+        }),
+
+        "closed_jobs": jobs.count_documents({
+            "status": "closed"
+        }),
+
+        "total_applications": applications.count_documents({}),
+
+        "total_interviews": interviews.count_documents({}),
+
+        "completed_interviews": interviews.count_documents({
+            "status": "completed"
+        }),
+
+        "total_coding_submissions": submissions.count_documents({})
     }
+

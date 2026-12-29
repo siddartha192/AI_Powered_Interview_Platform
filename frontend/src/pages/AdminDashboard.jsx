@@ -1,6 +1,23 @@
 import { useEffect, useState } from "react";
 import api from "../api/axios";
 
+
+function getErrorMessage(err, fallback) {
+  const detail = err?.response?.data?.detail;
+
+  if (typeof detail === "string") {
+    return detail;
+  }
+
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => item.msg || "Invalid input")
+      .join("; ");
+  }
+
+  return fallback;
+}
+
 function AdminDashboard() {
   const [activeTab, setActiveTab] = useState("overview");
   const [stats, setStats] = useState(null);
@@ -33,44 +50,100 @@ function AdminDashboard() {
     loadAdminData();
   }, []);
 
-  async function loadAdminData() {
-    setLoading(true);
-    setError("");
-    try {
-      const [statsRes, usersRes, pendingRes, roadmapsRes, questionsRes] =
-        await Promise.allSettled([
-          api.get("/admin/dashboard"),
-          api.get("/admin/users"),
-          api.get("/admin/recruiters/pending"),
-          api.get("/company-roadmaps/"),
-          api.get("/coding/questions/"),
-        ]);
+  
+async function loadAdminData() {
+  setLoading(true);
+  setError("");
 
-      if (statsRes.status === "fulfilled") setStats(statsRes.value.data);
-      if (usersRes.status === "fulfilled") {
-        setUsers(Array.isArray(usersRes.value.data) ? usersRes.value.data : []);
-      }
-      if (pendingRes.status === "fulfilled") {
-        setPendingRecruiters(
-          Array.isArray(pendingRes.value.data) ? pendingRes.value.data : []
+  try {
+    const requests = [
+      { name: "Platform statistics", path: "/admin/dashboard" },
+      { name: "Platform users", path: "/admin/users" },
+      {
+        name: "Recruiter verifications",
+        path: "/admin/recruiters/pending",
+      },
+      { name: "Company roadmaps", path: "/company-roadmaps/" },
+      { name: "Coding questions", path: "/coding/questions/" },
+    ];
+
+    const results = await Promise.allSettled(
+      requests.map((request) => api.get(request.path))
+    );
+
+    const [
+      statsRes,
+      usersRes,
+      pendingRes,
+      roadmapsRes,
+      questionsRes,
+    ] = results;
+
+    const failures = [];
+
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        failures.push(
+          `${requests[index].name}: ${getErrorMessage(
+            result.reason,
+            "Request failed"
+          )}`
         );
       }
-      if (roadmapsRes.status === "fulfilled") {
-        setRoadmaps(roadmapsRes.value.data?.roadmaps || []);
-      }
-      if (questionsRes.status === "fulfilled") {
-        setQuestions(
-          Array.isArray(questionsRes.value.data) ? questionsRes.value.data : []
-        );
-      }
-    } catch (err) {
-      setError(
-        err.response?.data?.detail || "Unable to load admin console data."
-      );
-    } finally {
-      setLoading(false);
+    });
+
+    setStats(
+      statsRes.status === "fulfilled"
+        ? statsRes.value.data
+        : null
+    );
+
+    setUsers(
+      usersRes.status === "fulfilled" &&
+        Array.isArray(usersRes.value.data)
+        ? usersRes.value.data
+        : []
+    );
+
+    setPendingRecruiters(
+      pendingRes.status === "fulfilled" &&
+        Array.isArray(pendingRes.value.data)
+        ? pendingRes.value.data
+        : []
+    );
+
+    const roadmapData =
+      roadmapsRes.status === "fulfilled"
+        ? roadmapsRes.value.data
+        : null;
+
+    setRoadmaps(
+      Array.isArray(roadmapData)
+        ? roadmapData
+        : Array.isArray(roadmapData?.roadmaps)
+        ? roadmapData.roadmaps
+        : []
+    );
+
+    setQuestions(
+      questionsRes.status === "fulfilled" &&
+        Array.isArray(questionsRes.value.data)
+        ? questionsRes.value.data
+        : []
+    );
+
+    if (failures.length > 0) {
+      setError(failures.join(" | "));
     }
+  } catch (err) {
+    setError(
+      getErrorMessage(err, "Unable to load admin console data.")
+    );
+  } finally {
+    setLoading(false);
   }
+}
+
 
   async function handleToggleUserStatus(targetUser) {
     setBusy(true);
@@ -271,36 +344,35 @@ function AdminDashboard() {
         <div className="cp-card">Loading administrator data...</div>
       ) : activeTab === "overview" ? (
         <>
+          
           <section className="stats-grid" style={{ marginBottom: 22 }}>
-            <article className="stat-card">
-              <div className="module-icon purple">👥</div>
-              <div>
-                <p>Total Users</p>
-                <h3>{stats?.total_users ?? 0}</h3>
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="module-icon blue">🎓</div>
-              <div>
-                <p>Candidates</p>
-                <h3>{stats?.total_candidates ?? 0}</h3>
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="module-icon orange">🏢</div>
-              <div>
-                <p>Recruiters</p>
-                <h3>{stats?.total_recruiters ?? 0}</h3>
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="module-icon green">✅</div>
-              <div>
-                <p>Active Accounts</p>
-                <h3>{stats?.active_users ?? 0}</h3>
-              </div>
-            </article>
+            {[
+              ["Total Users", "total_users", "👥", "purple"],
+              ["Candidates", "total_candidates", "🎓", "blue"],
+              ["Recruiters", "total_recruiters", "🏢", "orange"],
+              ["Active Accounts", "active_users", "✅", "green"],
+              ["Pending Verifications", "pending_recruiters", "⏳", "orange"],
+              ["Verified Recruiters", "verified_recruiters", "🛡️", "green"],
+              ["Total Job Posts", "total_jobs", "💼", "purple"],
+              ["Open Jobs", "open_jobs", "📋", "blue"],
+              ["Applications", "total_applications", "📨", "cyan"],
+              ["Total Interviews", "total_interviews", "🎯", "purple"],
+              ["Completed Interviews", "completed_interviews", "✔️", "green"],
+              ["Coding Submissions", "total_coding_submissions", "💻", "blue"],
+            ].map(([label, key, icon, color]) => (
+              <article className="stat-card" key={key}>
+                <div className={`module-icon ${color}`}>
+                  {icon}
+                </div>
+
+                <div>
+                  <p>{label}</p>
+                  <h3>{stats?.[key] ?? "Unavailable"}</h3>
+                </div>
+              </article>
+            ))}
           </section>
+
 
           <section className="cp-card">
             <h2>Pending Recruiter Verifications</h2>

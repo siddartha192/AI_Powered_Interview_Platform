@@ -10,6 +10,7 @@ const candidateLinks = [
   { to: "/company-roadmaps", label: "Company Roadmaps", icon: "◇" },
   { to: "/skill-analysis", label: "Skill Analysis", icon: "↗" },
   { to: "/jobs", label: "Job Recommendations", icon: "✧" },
+  { to: "/performance-report", label: "Performance Report", icon: "📈", },
   { to: "/notifications", label: "Notifications", icon: "🔔" },
 ];
 

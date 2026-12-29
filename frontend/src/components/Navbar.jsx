@@ -15,6 +15,7 @@ const routeTitles = {
   "/notifications": "Notifications",
   "/recruiter": "Recruiter Workspace",
   "/admin": "Admin Console",
+  "/performance-report": "Performance Report",
 };
 
 function Navbar() {
@@ -23,25 +24,82 @@ function Navbar() {
   const { user, logout } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
 
-  useEffect(() => {
-    let active = true;
+  
+useEffect(() => {
+  let active = true;
+  let fetching = false;
+  let refreshPending = false;
 
-    async function fetchUnreadCount() {
-      try {
-        const res = await api.get("/notifications/unread-count");
-        if (active) {
-          setUnreadCount(res.data?.unread_count || 0);
-        }
-      } catch {
-        // Ignore transient count fetch errors in topbar
-      }
+  async function fetchUnreadCount() {
+    if (!active) return;
+
+    if (fetching) {
+      refreshPending = true;
+      return;
     }
 
-    fetchUnreadCount();
-    return () => {
-      active = false;
-    };
-  }, [location.pathname]);
+    fetching = true;
+
+    try {
+      const res = await api.get(
+        "/notifications/unread-count"
+      );
+
+      if (active) {
+        setUnreadCount(res.data?.unread_count ?? 0);
+      }
+    } catch {
+      // Preserve the previous count on transient errors.
+    } finally {
+      fetching = false;
+
+      if (active && refreshPending) {
+        refreshPending = false;
+        fetchUnreadCount();
+      }
+    }
+  }
+
+  setUnreadCount(0);
+
+  if (!user) {
+    return;
+  }
+
+  fetchUnreadCount();
+
+  const intervalId = window.setInterval(
+    fetchUnreadCount,
+    30000
+  );
+
+  window.addEventListener(
+    "careerpilot-notifications-updated",
+    fetchUnreadCount
+  );
+
+  window.addEventListener(
+    "focus",
+    fetchUnreadCount
+  );
+
+  return () => {
+    active = false;
+
+    window.clearInterval(intervalId);
+
+    window.removeEventListener(
+      "careerpilot-notifications-updated",
+      fetchUnreadCount
+    );
+
+    window.removeEventListener(
+      "focus",
+      fetchUnreadCount
+    );
+  };
+}, [location.pathname, user]);
+
 
   const getPageName = () => routeTitles[location.pathname] || "Workspace";
 

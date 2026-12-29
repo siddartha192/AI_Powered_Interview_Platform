@@ -8,7 +8,8 @@ from app.schemas.notification import NotificationResponse
 from app.services.notification_service import (
     get_user_notifications,
     mark_notification_as_read,
-    get_unread_notification_count
+    get_unread_notification_count,
+    mark_all_notifications_as_read
 )
 
 
@@ -26,7 +27,6 @@ def read_my_notifications(
     unread_only: bool = Query(default=False),
     current_user: dict = Depends(get_current_user)
 ):
-
     user_id = str(current_user["_id"])
 
     return get_user_notifications(
@@ -39,11 +39,24 @@ def read_my_notifications(
 def read_unread_count(
     current_user: dict = Depends(get_current_user)
 ):
-
     user_id = str(current_user["_id"])
 
     return {
         "unread_count": get_unread_notification_count(user_id)
+    }
+
+
+@router.patch("/read-all")
+def mark_all_as_read(
+    current_user: dict = Depends(get_current_user)
+):
+    user_id = str(current_user["_id"])
+
+    updated_count = mark_all_notifications_as_read(user_id)
+
+    return {
+        "message": "All notifications marked as read",
+        "updated_count": updated_count
     }
 
 
@@ -52,7 +65,6 @@ def mark_as_read(
     notification_id: str,
     current_user: dict = Depends(get_current_user)
 ):
-
     updated = mark_notification_as_read(
         notification_id,
         str(current_user["_id"])

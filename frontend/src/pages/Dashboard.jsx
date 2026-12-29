@@ -58,6 +58,16 @@ const modules = [
     color: "cyan",
     path: "/jobs",
   },
+
+  {
+    icon: "📈",
+    title: "Performance Report",
+    description:
+      "Review your assessment results, skill proficiency and overall preparation progress.",
+    action: "View Report",
+    color: "purple",
+    path: "/performance-report",
+  },
 ];
 
 const initialStats = {
@@ -136,7 +146,7 @@ function Dashboard() {
     },
     {
       label: "Average Coding Score",
-      value: `${stats.average_coding_score}%`,
+      value: stats.total_coding_submissions === 0 ? "Not assessed" : `${stats.average_coding_score}%`,
       icon: "📈",
       color: "orange",
     },
@@ -263,7 +273,7 @@ function Dashboard() {
             <p>Choose a module to continue your preparation.</p>
           </div>
 
-          <span className="module-count">6 modules</span>
+          <span className="module-count"> {modules.length} modules </span>
         </div>
 
         <div className="module-grid">

@@ -88,3 +88,20 @@ def get_unread_notification_count(user_id: str):
         "user_id": str(user_id),
         "is_read": False
     })
+
+
+def mark_all_notifications_as_read(user_id: str):
+
+    result = get_notification_collection().update_many(
+        {
+            "user_id": str(user_id),
+            "is_read": False
+        },
+        {
+            "$set": {
+                "is_read": True
+            }
+        }
+    )
+
+    return result.modified_count

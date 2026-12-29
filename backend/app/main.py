@@ -36,7 +36,8 @@ from app.routes import (
     company_roadmap,
     roadmap_research,
     roadmap_generation,
-    job_recommendation
+    job_recommendation,
+    performance_report
 )
 
 from app.routes.health import router as health_router
@@ -124,6 +125,8 @@ app.include_router(company_roadmap.router)
 app.include_router(roadmap_research.router)
 
 app.include_router(job_recommendation.router)
+
+app.include_router(performance_report.router)
 
 
 # Root endpoint

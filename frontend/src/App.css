@@ -1506,3 +1506,91 @@ footer {
     grid-template-columns: 1fr;
   }
 }
+
+
+
+/* Candidate performance report */
+
+.performance-metric {
+  margin: 20px 0;
+  font-size: 13px;
+}
+
+.performance-metric strong {
+  font-weight: 600;
+}
+
+.performance-metric span {
+  color: #6851d9;
+  font-weight: 700;
+}
+
+.performance-progress {
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  margin-top: 10px;
+  border: none;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #eeebf8;
+  accent-color: #715bdd;
+}
+
+.performance-progress::-webkit-progress-bar {
+  background: #eeebf8;
+  border-radius: 20px;
+}
+
+.performance-progress::-webkit-progress-value {
+  background: linear-gradient(
+    90deg,
+    #715bdd,
+    #a28bff
+  );
+  border-radius: 20px;
+}
+
+.performance-progress::-moz-progress-bar {
+  background: #715bdd;
+  border-radius: 20px;
+}
+
+@media print {
+  body:has(.performance-report) {
+    background: white;
+  }
+
+  body:has(.performance-report) .sidebar,
+  body:has(.performance-report) .topbar,
+  .performance-report .report-controls {
+    display: none !important;
+  }
+
+  body:has(.performance-report) .main-content {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+  }
+
+  .performance-report {
+    padding: 0;
+    color: black;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .performance-report .stat-card,
+  .performance-report .performance-metric {
+    break-inside: avoid;
+    box-shadow: none;
+  }
+
+  .performance-report .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .performance-report .cp-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
