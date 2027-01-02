@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
-from typing import Optional
+from typing import Literal, Optional
 
 class UserRegister(BaseModel):
     name: str = Field(
@@ -14,7 +14,7 @@ class UserRegister(BaseModel):
         max_length=72
     )
 
-    role: str = "candidate"
+    role: Literal["candidate", "recruiter"] = "candidate"
 
 
 class UserLogin(BaseModel):

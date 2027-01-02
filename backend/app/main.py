@@ -5,6 +5,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import logging
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+from pymongo.errors import ConnectionFailure
+
 from app.config.database import (
     connect_to_mongodb,
     close_mongodb_connection
@@ -37,7 +44,8 @@ from app.routes import (
     roadmap_research,
     roadmap_generation,
     job_recommendation,
-    performance_report
+    performance_report,
+    preparation_plan
 )
 
 from app.routes.health import router as health_router
@@ -63,6 +71,34 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+database_logger = logging.getLogger("careerpilot.database")
+
+
+@app.exception_handler(ConnectionFailure)
+async def database_connection_exception_handler(
+    request: Request,
+    exc: ConnectionFailure
+):
+    database_logger.warning(
+        "Database unavailable: %s %s (%s)",
+        request.method,
+        request.url.path,
+        type(exc).__name__
+    )
+
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "Database service is temporarily unavailable. "
+                "Please try again shortly."
+            ),
+            "error_code": "DATABASE_UNAVAILABLE"
+        },
+        headers={
+            "Retry-After": "10"
+        }
+    )
 
 # Frontend CORS configuration
 frontend_origins = os.getenv(
@@ -127,6 +163,8 @@ app.include_router(roadmap_research.router)
 app.include_router(job_recommendation.router)
 
 app.include_router(performance_report.router)
+
+app.include_router(preparation_plan.router)
 
 
 # Root endpoint

@@ -37,11 +37,17 @@
 
     (error) => {
       if (error.response) {
-        console.error(
-          "API Error:",
-          error.response.status,
-          error.response.data
-        );
+        const detail = error.response.data?.detail;
+        if (Array.isArray(detail)) {
+          error.response.data = {
+            ...error.response.data,
+            detail: detail.map((item) => {
+              const field = Array.isArray(item.loc) ? item.loc.filter((part) => part !== "body").join(".") : "Input";
+              return `${field}: ${item.msg || "Invalid value"}`;
+            }).join("; "),
+          };
+        }
+        console.error("API Error:", error.response.status);
       } else if (error.request) {
         console.error(
           "Backend is not responding. Check whether FastAPI is running."

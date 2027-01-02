@@ -1,7 +1,7 @@
-
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from pymongo.errors import ConnectionFailure
 
 from app.utils.security import (
     get_current_user,
@@ -76,6 +76,10 @@ def create_session(
             status_code=400,
             detail=str(error)
         )
+
+    except ConnectionFailure:
+        # Let main.py's database exception handler return HTTP 503.
+        raise
 
     except Exception:
         logger.exception("Failed to create interview session")

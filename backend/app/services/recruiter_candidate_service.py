@@ -76,7 +76,8 @@ def get_recruiter_candidate_data(
             "id": str(application["_id"]),
             "status": application["status"],
             "applied_at": application["applied_at"],
-            "cover_letter": application.get("cover_letter")
+            "cover_letter": application.get("cover_letter"),
+            "eligibility_snapshot": application.get("eligibility_snapshot")
         },
 
         "job": {
@@ -134,6 +135,11 @@ def get_recruiter_application_resume_file(application_id: str, recruiter_id: str
     if not application:
         return None
 
+    job_id = application.get("job_id")
+    if not ObjectId.is_valid(job_id) or not database["job_posts"].find_one({
+        "_id": ObjectId(job_id), "recruiter_id": recruiter_id
+    }):
+        return None
     resume_id = application.get("resume_id")
     if not resume_id or not ObjectId.is_valid(resume_id):
         return None

@@ -37,6 +37,10 @@ def get_pending_recruiters():
             "id": str(recruiter["_id"]),
             "user_id": recruiter.get("user_id"),
             "company_name": recruiter.get("company_name"),
+            "full_name": recruiter.get("full_name"),
+            "company_website": recruiter.get("company_website"),
+            "company_description": recruiter.get("company_description"),
+            "location": recruiter.get("location"),
             "designation": recruiter.get("designation"),
             "contact_email": recruiter.get("contact_email"),
             "verification_status": recruiter.get(

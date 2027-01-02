@@ -54,7 +54,7 @@ export function AuthProvider({ children }) {
   };
 
   // Register
-  const register = async (name, email, password) => {
+  const register = async (name, email, password, role = "candidate") => {
     setLoading(true);
 
     try {
@@ -62,7 +62,7 @@ export function AuthProvider({ children }) {
         name,
         email,
         password,
-        role: "candidate"
+        role
       });
 
       return response.data;

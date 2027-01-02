@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from math import isfinite
 
 from bson import ObjectId
 
@@ -46,6 +47,16 @@ def _categorize_skill(skill_name: str) -> str:
     return SKILL_CATEGORY_MAP.get(normalized, "Technical & Domain")
 
 
+def _valid_assessment_score(score):
+    """Accept only finite numeric scores on the platform's 0–100 scale."""
+    return (
+        isinstance(score, (int, float))
+        and not isinstance(score, bool)
+        and 0 <= score <= 100
+        and isfinite(score)
+    )
+
+
 def _extract_candidate_evidence(database, user_id: str) -> dict:
     """Gather skill evidence from resumes, profile, interviews, coding, ATS, and roadmaps."""
     resume_skills_by_key = {}
@@ -84,7 +95,7 @@ def _extract_candidate_evidence(database, user_id: str) -> dict:
             continue
 
         score = (answer.get("evaluation") or {}).get("score")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
+        if not _valid_assessment_score(score):
             continue
 
         key = normalize_skill(skill)
@@ -107,7 +118,7 @@ def _extract_candidate_evidence(database, user_id: str) -> dict:
 
     for sub in coding_submissions:
         sub_score = sub.get("score")
-        if isinstance(sub_score, bool) or not isinstance(sub_score, (int, float)):
+        if not _valid_assessment_score(sub_score):
             continue
         coding_submission_scores.append(float(sub_score))
 

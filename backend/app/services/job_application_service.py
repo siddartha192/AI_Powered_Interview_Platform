@@ -25,7 +25,8 @@ def get_application_collection():
 def apply_for_job(
     candidate_id,
     request_data,
-    recruiter_id
+    recruiter_id,
+    eligibility=None
 ):
 
     collection = get_application_collection()
@@ -51,6 +52,7 @@ def apply_for_job(
         "cover_letter": request_data.cover_letter,
         "status": "applied",
         "recruiter_notes": None,
+        "eligibility_snapshot": eligibility,
         "applied_at": current_time,
         "updated_at": current_time
     }
@@ -79,6 +81,7 @@ def serialize_application(application):
         "cover_letter": application.get("cover_letter"),
         "status": application.get("status", "applied"),
         "recruiter_notes": application.get("recruiter_notes"),
+        "eligibility_snapshot": application.get("eligibility_snapshot"),
         "applied_at": application.get("applied_at"),
         "updated_at": application.get("updated_at")
     }

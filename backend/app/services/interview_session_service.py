@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -11,6 +10,10 @@ from app.services.interview_question_service import (
 
 from app.services.ai_question_service import (
     generate_dynamic_questions
+)
+
+from app.services.interview_personalization_service import (
+    build_interview_context
 )
 
 
@@ -67,14 +70,36 @@ def create_interview_session(user, request_data):
 
         skills = list(dict.fromkeys(skills + resume_skills))
 
-    # 3. Generate questions using AI.
+    # 3. Use historical evidence only when the candidate opts in.
+    personalization = None
+    if request_data.personalize:
+        personalization = build_interview_context(
+            user_id=user_id,
+            job_title=request_data.job_title,
+            skills=skills,
+            interview_type=request_data.interview_type,
+            difficulty=request_data.difficulty
+        )
+        # All subsequent generation and stored metadata use the same difficulty.
+        request_data = request_data.model_copy(
+            update={"difficulty": personalization["difficulty"]}
+        )
+
+    # Generate questions using AI. The question bank remains the fallback.
     questions = generate_dynamic_questions(
         job_title=request_data.job_title,
         skills=skills,
         interview_type=request_data.interview_type,
         difficulty=request_data.difficulty,
-        number_of_questions=request_data.number_of_questions
+        number_of_questions=request_data.number_of_questions,
+        priority_skills=(
+            personalization["priority_skills"] if personalization else None
+        ),
+        recent_questions=(
+            personalization["recent_questions"] if personalization else None
+        )
     )
+    question_source = "ai" if questions else "question_bank"
 
     # 4. Fall back to the existing question bank.
     if not questions:
@@ -131,6 +156,16 @@ def create_interview_session(user, request_data):
         "adaptive_questions_added": 0,
         "completed_at": None
     }
+
+    session["question_source"] = question_source
+
+    if personalization:
+        # Do not duplicate historical question text in the new session.
+        session["personalization"] = {
+            key: value
+            for key, value in personalization.items()
+            if key != "recent_questions"
+        }
 
     result = get_session_collection().insert_one(session)
 

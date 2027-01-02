@@ -8,26 +8,7 @@ from app.services.parsed_resume_service import (
 )
 
 
-SKILL_ALIASES = {
-    "js": "javascript",
-    "reactjs": "react",
-    "nodejs": "node.js",
-    "mongodb": "mongodb",
-    "mongo": "mongodb",
-    "postgres": "postgresql",
-    "spring": "spring boot",
-    "restful api": "rest api"
-}
-
-
-def normalize_skill(skill: str):
-
-    skill = skill.strip().lower()
-
-    return SKILL_ALIASES.get(
-        skill,
-        skill
-    )
+from app.utils.skill_normalization import SKILL_ALIASES, normalize_skill
 
 
 def analyze_job_role(

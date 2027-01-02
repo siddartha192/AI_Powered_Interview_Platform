@@ -40,11 +40,17 @@ function RecruiterDashboard() {
   const [contactEmail, setContactEmail] = useState(user?.email || "");
 
   // New job form
+  const [editingJob, setEditingJob] = useState(null);
   const [jobTitle, setJobTitle] = useState("");
   const [jobDescription, setJobDescription] = useState("");
   const [jobSkills, setJobSkills] = useState("");
+  const [preferredSkills, setPreferredSkills] = useState("");
+  const [degrees, setDegrees] = useState("");
+  const [branches, setBranches] = useState("");
+  const [graduationYears, setGraduationYears] = useState("");
+  const [minCgpa, setMinCgpa] = useState("");
   const [expMin, setExpMin] = useState(0);
-  const [expMax, setExpMax] = useState(2);
+  const [expMax, setExpMax] = useState("");
   const [salaryMin, setSalaryMin] = useState("");
   const [salaryMax, setSalaryMax] = useState("");
   const [employmentType, setEmploymentType] = useState("Full-time");
@@ -82,6 +88,13 @@ function RecruiterDashboard() {
         ]);
         setDashboard(dashRes.data);
         setJobs(Array.isArray(jobsRes.data) ? jobsRes.data : []);
+      } else {
+        setDashboard(null);
+        setJobs([]);
+        setApplicants([]);
+        setCandidateDetail(null);
+        setSelectedJob(null);
+        setActiveTab("profile");
       }
     } catch (err) {
       if (err.response?.status === 404) {
@@ -148,15 +161,26 @@ function RecruiterDashboard() {
       return;
     }
 
+    const commaList = (value) => value.split(",").map((s) => s.trim()).filter(Boolean);
+    const yearTokens = commaList(graduationYears);
+    if (yearTokens.some((year) => !/^\d{4}$/.test(year) || Number(year) < 1900 || Number(year) > 2100)) {
+      setError("Enter valid four-digit graduation years, separated by commas.");
+      return;
+    }
     setSaving(true);
     setError("");
     setMessage("");
 
     try {
-      await api.post("/jobs/", {
+      const payload = {
         title: jobTitle.trim(),
         description: jobDescription.trim(),
         required_skills: requiredSkills,
+        preferred_skills: commaList(preferredSkills),
+        eligible_degrees: commaList(degrees),
+        eligible_branches: commaList(branches),
+        graduation_years: yearTokens.map(Number),
+        minimum_cgpa: minCgpa === "" ? null : Number(minCgpa),
         experience_min: Number(expMin) || 0,
         experience_max: expMax !== "" ? Number(expMax) : null,
         salary_min: salaryMin !== "" ? Number(salaryMin) : null,
@@ -164,12 +188,23 @@ function RecruiterDashboard() {
         employment_type: employmentType,
         location: jobLocation.trim(),
         application_deadline: deadline || null,
-      });
+      };
+      if (editingJob) {
+        await api.put(`/jobs/${editingJob._id}`, payload);
+      } else {
+        await api.post("/jobs/", payload);
+      }
 
-      setMessage("Job posting published successfully!");
+      setMessage(editingJob ? "Job posting updated." : "Job posting published successfully!");
+      setEditingJob(null);
       setJobTitle("");
       setJobDescription("");
       setJobSkills("");
+      setPreferredSkills("");
+      setDegrees("");
+      setBranches("");
+      setGraduationYears("");
+      setMinCgpa("");
       setDeadline("");
       setActiveTab("jobs");
       await loadRecruiterWorkspace();
@@ -178,6 +213,26 @@ function RecruiterDashboard() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function openJobForm(job = null) {
+    setEditingJob(job);
+    setJobTitle(job?.title || "");
+    setJobDescription(job?.description || "");
+    setJobSkills((job?.required_skills || []).join(", "));
+    setPreferredSkills((job?.preferred_skills || []).join(", "));
+    setDegrees((job?.eligible_degrees || []).join(", "));
+    setBranches((job?.eligible_branches || []).join(", "));
+    setGraduationYears((job?.graduation_years || []).join(", "));
+    setMinCgpa(job?.minimum_cgpa ?? "");
+    setExpMin(job?.experience_min ?? 0);
+    setExpMax(job?.experience_max ?? "");
+    setSalaryMin(job?.salary_min ?? "");
+    setSalaryMax(job?.salary_max ?? "");
+    setEmploymentType(job?.employment_type || "Full-time");
+    setJobLocation(job?.location || "");
+    setDeadline(job?.application_deadline ? String(job.application_deadline).slice(0, 10) : "");
+    setActiveTab("post");
   }
 
   async function toggleJobStatus(job) {
@@ -265,10 +320,10 @@ function RecruiterDashboard() {
         }
       );
       setMessage("Application status updated and candidate notified.");
-      await openCandidateDetail(candidateDetail.application.id);
       if (selectedJob) {
         await loadJobApplicants(selectedJob, statusFilter);
       }
+      await openCandidateDetail(candidateDetail.application.id);
       await loadRecruiterWorkspace();
     } catch (err) {
       setError(
@@ -338,6 +393,7 @@ function RecruiterDashboard() {
             : profile?.verification_status === "rejected"
             ? "Your verification request was rejected. Update your recruiter profile details to resubmit."
             : "Your recruiter profile is pending administrator verification. Job posting and candidate review unlock once verified."}
+          {profile?.verification_status === "rejected" && profile?.admin_notes && <p>Administrator note: {profile.admin_notes}</p>}
         </div>
       )}
 
@@ -361,7 +417,7 @@ function RecruiterDashboard() {
             <button
               type="button"
               className={`cp-tab ${activeTab === "post" ? "active" : ""}`}
-              onClick={() => setActiveTab("post")}
+              onClick={() => openJobForm()}
             >
               + Post Job
             </button>
@@ -529,6 +585,13 @@ function RecruiterDashboard() {
                       <span key={s}>{s}</span>
                     ))}
                   </div>
+                  <div className="cp-muted">
+                    {job.eligible_degrees?.length > 0 && <div>Degrees: {job.eligible_degrees.join(", ")}</div>}
+                    {job.eligible_branches?.length > 0 && <div>Branches: {job.eligible_branches.join(", ")}</div>}
+                    {job.graduation_years?.length > 0 && <div>Graduation: {job.graduation_years.join(", ")}</div>}
+                    {job.minimum_cgpa != null && <div>Minimum CGPA: {job.minimum_cgpa}/10</div>}
+                    {job.preferred_skills?.length > 0 && <div>Preferred: {job.preferred_skills.join(", ")}</div>}
+                  </div>
                   <div className="cp-row-between" style={{ marginTop: "auto" }}>
                     <button
                       type="button"
@@ -536,6 +599,9 @@ function RecruiterDashboard() {
                       onClick={() => loadJobApplicants(job, "")}
                     >
                       View Applicants
+                    </button>
+                    <button type="button" className="cp-secondary-btn" onClick={() => openJobForm(job)}>
+                      Edit Job
                     </button>
                     <button
                       type="button"
@@ -552,7 +618,7 @@ function RecruiterDashboard() {
         </section>
       ) : activeTab === "post" && isVerified ? (
         <section className="cp-card">
-          <h2>Publish a New Job</h2>
+          <h2>{editingJob ? "Edit Job Posting" : "Publish a New Job"}</h2>
           <form className="cp-form" onSubmit={handleCreateJob}>
             <div className="cp-form-grid">
               <div className="cp-field">
@@ -601,6 +667,31 @@ function RecruiterDashboard() {
                   placeholder="Python, FastAPI, MongoDB, React"
                   required
                 />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="preferred-skills">Preferred Skills (optional, comma-separated)</label>
+                <input id="preferred-skills" value={preferredSkills}
+                  onChange={(e) => setPreferredSkills(e.target.value)} placeholder="Docker, Git" />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="eligible-degrees">Eligible Degrees (optional, comma-separated)</label>
+                <input id="eligible-degrees" value={degrees}
+                  onChange={(e) => setDegrees(e.target.value)} placeholder="B.Tech, B.E." />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="eligible-branches">Eligible Branches (optional, comma-separated)</label>
+                <input id="eligible-branches" value={branches}
+                  onChange={(e) => setBranches(e.target.value)} placeholder="CSE, IT, ECE" />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="graduation-years">Eligible Graduation Years (optional)</label>
+                <input id="graduation-years" value={graduationYears}
+                  onChange={(e) => setGraduationYears(e.target.value)} placeholder="2027, 2028" />
+              </div>
+              <div className="cp-field">
+                <label htmlFor="min-cgpa">Minimum CGPA out of 10 (optional)</label>
+                <input id="min-cgpa" type="number" min={0} max={10} step={0.01}
+                  value={minCgpa} onChange={(e) => setMinCgpa(e.target.value)} placeholder="7.5" />
               </div>
               <div className="cp-field">
                 <label htmlFor="exp-min">Min Experience (years)</label>
@@ -678,7 +769,7 @@ function RecruiterDashboard() {
                 className="primary-button"
                 disabled={saving}
               >
-                {saving ? "Publishing..." : "Publish Job"}
+                {saving ? "Saving..." : editingJob ? "Save Changes" : "Publish Job"}
               </button>
             </div>
           </form>
@@ -777,6 +868,22 @@ function RecruiterDashboard() {
                     </p>
                   )}
                 </div>
+
+                {candidateDetail.application?.eligibility_snapshot && (
+                  <div className="cp-subbox">
+                    <h3>Eligibility at application time</h3>
+                    <p className="cp-muted">{candidateDetail.application.eligibility_snapshot.summary}</p>
+                    {(candidateDetail.application.eligibility_snapshot.checks || []).map((check) => (
+                      <div className="cp-row-between" key={check.field}>
+                        <span>{check.field.replaceAll("_", " ")}: {check.candidate_value ?? "Not provided"}</span>
+                        <span className={`cp-badge ${check.status === "met" ? "good" : check.status === "unknown" ? "warn" : "bad"}`}>
+                          {check.status.replaceAll("_", " ")}
+                        </span>
+                      </div>
+                    ))}
+                    <p className="cp-muted">Based on candidate-reported information, not credential verification. Review manually before deciding.</p>
+                  </div>
+                )}
 
                 {candidateDetail.resume && (
                   <div className="cp-subbox cp-row-between">

@@ -14,7 +14,8 @@ from app.services.job_application_service import (
     get_recruiter_applications,
     update_application_status,
 )
-from app.services.job_service import get_job_by_id
+from app.services.job_service import get_job_by_id, job_is_available
+from app.services.job_eligibility_service import evaluate_job_eligibility
 from app.services.notification_service import create_notification
 from app.utils.security import get_current_user, require_verified_recruiter
 
@@ -44,7 +45,7 @@ def submit_application(
 
     # 1. Validate job.
     job = get_job_by_id(request.job_id)
-    if not job or job.get("status") != "open":
+    if not job_is_available(job):
         raise HTTPException(
             status_code=404,
             detail="Open job not found",
@@ -69,12 +70,16 @@ def submit_application(
             detail="Resume not found",
         )
 
+    # 4. Save an advisory eligibility snapshot, without automatic rejection.
+    profile = database["candidate_profiles"].find_one({"user_id": candidate_id}) or {}
+    eligibility = evaluate_job_eligibility(job, profile)
     # 4. Create application.
     try:
         application_id = apply_for_job(
             candidate_id,
             request,
             job["recruiter_id"],
+            eligibility=eligibility,
         )
     except ValueError as error:
         raise HTTPException(
@@ -110,6 +115,7 @@ def submit_application(
     return {
         "message": "Application submitted successfully",
         "application_id": application_id,
+        "eligibility": eligibility,
     }
 
 

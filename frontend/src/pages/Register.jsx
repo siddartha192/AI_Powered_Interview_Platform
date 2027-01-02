@@ -42,6 +42,7 @@ function Register() {
   const { register, loading } = useAuth();
 
   const [name, setName] = useState("");
+  const [role, setRole] = useState("candidate");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -71,9 +72,9 @@ function Register() {
     }
 
     try {
-      await register(trimmedName, normalizedEmail, password);
+      await register(trimmedName, normalizedEmail, password, role);
 
-      alert("Registration successful! Please login.");
+      alert(role === "recruiter" ? "Account created. Sign in and submit your company profile for verification." : "Registration successful! Please login.");
       navigate("/login");
     } catch (err) {
       if (!err.response) {
@@ -93,7 +94,15 @@ function Register() {
     <div className="auth-container">
       <form className="auth-form" onSubmit={handleSubmit}>
         <h2>Create Account</h2>
-        <p>Start your interview preparation journey</p>
+        <p>Create a candidate or recruiter account.</p>
+
+        <label htmlFor="account-role">Account type</label>
+        <select id="account-role" value={role} onChange={(e) => setRole(e.target.value)}
+          style={{ width: "100%", padding: 12, borderRadius: 6, border: "1px solid #ddd" }}>
+          <option value="candidate">Candidate — prepare and apply for jobs</option>
+          <option value="recruiter">Recruiter — publish jobs after verification</option>
+        </select>
+        {role === "recruiter" && <p>Company profile approval is required before posting jobs or reviewing applicants.</p>}
 
         {error && <p className="auth-error">{error}</p>}
 

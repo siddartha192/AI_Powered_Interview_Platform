@@ -16,6 +16,7 @@ const routeTitles = {
   "/recruiter": "Recruiter Workspace",
   "/admin": "Admin Console",
   "/performance-report": "Performance Report",
+  "/preparation-plan": "Preparation Plan",
 };
 
 function Navbar() {

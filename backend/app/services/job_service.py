@@ -3,9 +3,11 @@ from datetime import date, datetime, timezone
 from bson import ObjectId
 
 import app.config.database as database_module
-from app.services.job_analysis_service import normalize_skill
+from app.services.job_eligibility_service import deadline_is_open, evaluate_job_eligibility
 
 ALLOWED_UPDATE_FIELDS = {
+    "eligible_degrees", "eligible_branches", "graduation_years",
+    "minimum_cgpa", "preferred_skills",
     "title",
     "description",
     "required_skills",
@@ -58,12 +60,14 @@ def serialize_job(job):
 
 def create_job(job_data, recruiter_id, company_name):
     """Insert a new open job post and return its string ID."""
-    job = convert_job_data(job_data)
+    job = convert_job_data(job_data.model_dump() if hasattr(job_data, "model_dump") else job_data)
 
     # Prevent client data from controlling ownership, timestamps, or initial status.
     for protected_field in ("_id", "recruiter_id", "status", "created_at", "updated_at"):
         job.pop(protected_field, None)
 
+    if not deadline_is_open(job):
+        raise ValueError("Application deadline cannot be in the past")
     current_time = datetime.now(timezone.utc)
     job["company_name"] = company_name
     job["recruiter_id"] = recruiter_id
@@ -75,10 +79,38 @@ def create_job(job_data, recruiter_id, company_name):
     return str(result.inserted_id)
 
 
+def active_verified_recruiter_ids(database, recruiter_ids):
+    ids = sorted({rid for rid in recruiter_ids if _is_valid_object_id(rid)})
+    if not ids:
+        return set()
+    active = {str(u["_id"]) for u in database["users"].find({
+        "_id": {"$in": [ObjectId(rid) for rid in ids]},
+        "role": "recruiter", "$or": [{"is_active": True}, {"is_active": {"$exists": False}}],
+    }, {"_id": 1})}
+    return {str(p["user_id"]) for p in database["recruiter_profiles"].find({
+        "user_id": {"$in": list(active)}, "verification_status": "verified",
+    }, {"user_id": 1})}
+
+
+def job_is_available(job, database=None):
+    if not job or job.get("status") != "open" or not deadline_is_open(job):
+        return False
+    database = database if database is not None else database_module.get_database()
+    rid = job.get("recruiter_id")
+    return rid in active_verified_recruiter_ids(database, [rid])
+
+
 def get_open_jobs():
-    """Return all open job posts ordered by newest first."""
-    jobs = get_job_collection().find({"status": "open"}).sort("created_at", -1)
-    return [serialize_job(job) for job in jobs]
+    """Open, non-expired jobs from currently active, verified recruiters."""
+    database = database_module.get_database()
+    jobs = list(database["job_posts"].find({"status": "open"}).sort("created_at", -1))
+    verified = active_verified_recruiter_ids(database, [j.get("recruiter_id") for j in jobs])
+    return [serialize_job(job) for job in jobs
+            if job.get("recruiter_id") in verified and deadline_is_open(job)]
+
+
+def add_candidate_eligibility(job, profile):
+    return {**job, "eligibility": evaluate_job_eligibility(job, profile)}
 
 
 def get_recruiter_jobs(recruiter_id):
@@ -105,7 +137,9 @@ def update_job(job_id, recruiter_id, update_data):
     updates = {
         key: value
         for key, value in raw_updates.items()
-        if key in ALLOWED_UPDATE_FIELDS and value is not None
+        if key in ALLOWED_UPDATE_FIELDS and (value is not None or key in {
+            "minimum_cgpa", "application_deadline", "experience_max", "salary_min", "salary_max"
+        })
     }
 
     if not updates:
@@ -135,6 +169,9 @@ def update_job(job_id, recruiter_id, update_data):
     ):
         raise ValueError("Invalid salary range")
 
+    final_job = {**existing_job, **updates}
+    if final_job.get("status") == "open" and not deadline_is_open(final_job):
+        raise ValueError("Set a current or future deadline before publishing an open job")
     updates["updated_at"] = datetime.now(timezone.utc)
 
     result = collection.update_one(
@@ -148,131 +185,7 @@ def update_job(job_id, recruiter_id, update_data):
     return serialize_job(updated_job)
 
 
-def _gather_candidate_job_context(database, user_id: str) -> dict:
-    """Collect normalized skills, headline, location, and applied job statuses."""
-    skills_by_key = {}
-
-    skill_profile = database["candidate_skill_profiles"].find_one({"user_id": user_id}) or {}
-    for entry in skill_profile.get("skills", []):
-        name = entry.get("skill_name")
-        if isinstance(name, str) and name.strip():
-            skills_by_key.setdefault(normalize_skill(name), name.strip())
-
-    for resume in database["parsed_resumes"].find({"user_id": user_id}):
-        for name in (resume.get("information") or {}).get("skills", []):
-            if isinstance(name, str) and name.strip():
-                skills_by_key.setdefault(normalize_skill(name), name.strip())
-
-    profile = database["candidate_profiles"].find_one({"user_id": user_id}) or {}
-    for name in profile.get("skills", []):
-        if isinstance(name, str) and name.strip():
-            skills_by_key.setdefault(normalize_skill(name), name.strip())
-
-    applications = {}
-    for app in database["job_applications"].find({"candidate_id": user_id}):
-        applications[app.get("job_id")] = app.get("status", "applied")
-
-    return {
-        "skills_by_key": skills_by_key,
-        "headline": (profile.get("headline") or "").lower(),
-        "location": (profile.get("location") or "").lower(),
-        "experience_count": len(profile.get("experience") or []),
-        "applications": applications,
-    }
-
-
 def get_recommended_jobs_for_candidate(user_id: str, limit: int = 20) -> list[dict]:
-    """Score and rank open jobs using candidate skills, experience, and location."""
-    database = database_module.get_database()
-    ctx = _gather_candidate_job_context(database, user_id)
-    candidate_keys = set(ctx["skills_by_key"])
-
-    open_jobs = get_open_jobs()
-    recommendations = []
-
-    for job in open_jobs:
-        required = [s.strip() for s in job.get("required_skills", []) if isinstance(s, str) and s.strip()]
-        matched_skills = []
-        missing_skills = []
-        seen = set()
-
-        for skill in required:
-            key = normalize_skill(skill)
-            if key in seen:
-                continue
-            seen.add(key)
-            if key in candidate_keys:
-                matched_skills.append(skill)
-            else:
-                missing_skills.append(skill)
-
-        skill_pct = (
-            round((len(matched_skills) / len(seen)) * 100, 2)
-            if seen else 50.0
-        )
-
-        # Role / headline alignment (0 to 100)
-        title_lower = (job.get("title") or "").lower()
-        headline_words = {w for w in ctx["headline"].split() if len(w) > 2}
-        title_words = {w for w in title_lower.split() if len(w) > 2}
-        role_score = (
-            100.0 if headline_words and headline_words.intersection(title_words)
-            else 50.0 if not ctx["headline"]
-            else 25.0
-        )
-
-        # Location alignment (0 to 100)
-        job_location = (job.get("location") or "").lower()
-        if "remote" in job_location or not ctx["location"]:
-            location_score = 100.0
-        elif ctx["location"] in job_location or job_location in ctx["location"]:
-            location_score = 100.0
-        else:
-            location_score = 40.0
-
-        # Experience alignment (0 to 100)
-        exp_min = job.get("experience_min") or 0
-        est_years = ctx["experience_count"]
-        exp_score = 100.0 if est_years >= exp_min or exp_min <= 1 else 60.0
-
-        overall_score = round(
-            (skill_pct * 0.70)
-            + (role_score * 0.15)
-            + (location_score * 0.10)
-            + (exp_score * 0.05),
-            2,
-        )
-
-        reasons = []
-        if matched_skills:
-            reasons.append(f"Matches {len(matched_skills)} of {len(seen)} required skills")
-        elif candidate_keys:
-            reasons.append("Build the required skills to improve your fit")
-        else:
-            reasons.append("Upload & parse a resume or update your profile for personalized skill matching")
-
-        if "remote" in job_location:
-            reasons.append("Remote friendly")
-        elif ctx["location"] and ctx["location"] in job_location:
-            reasons.append("Matches your preferred location")
-
-        job_id = job["_id"]
-        app_status = ctx["applications"].get(job_id)
-
-        recommendations.append({
-            **job,
-            "match_score": overall_score,
-            "skill_match_percentage": skill_pct,
-            "matched_skills": matched_skills,
-            "missing_skills": missing_skills,
-            "recommendation_reason": " · ".join(reasons),
-            "already_applied": job_id in ctx["applications"],
-            "application_status": app_status,
-        })
-
-    recommendations.sort(
-        key=lambda item: (item["match_score"], item["skill_match_percentage"]),
-        reverse=True,
-    )
-
-    return recommendations[:limit]
+    """Compatibility entry point; both recommendation endpoints use one engine."""
+    from app.services.job_recommendation_service import get_job_recommendations
+    return get_job_recommendations(user_id, limit)["recommendations"]

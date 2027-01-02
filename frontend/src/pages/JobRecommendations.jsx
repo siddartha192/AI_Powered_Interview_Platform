@@ -1,5 +1,38 @@
 import { useCallback, useEffect, useState } from "react";
 import api from "../api/axios";
+import { Link } from "react-router-dom";
+
+const ELIGIBILITY_LABELS = {
+  eligible: "Listed criteria met",
+  needs_information: "More information needed",
+  not_eligible: "Some criteria not met",
+};
+
+function Eligibility({ job }) {
+  const info = job.eligibility;
+  if (!info) return null;
+  const color = info.status === "eligible" ? "good" : info.status === "needs_information" ? "warn" : "bad";
+  return (
+    <div className="cp-subbox" style={{ margin: 0 }}>
+      <span className={`cp-badge ${color}`}>{ELIGIBILITY_LABELS[info.status] || info.status}</span>
+      <p className="cp-muted" style={{ margin: "6px 0" }}>{info.summary}</p>
+      {info.checks?.length > 0 && (
+        <details>
+          <summary className="cp-muted">View eligibility criteria</summary>
+          {info.checks.map((check) => (
+            <div key={check.field} className="cp-row-between">
+              <span className="cp-muted">{check.field.replaceAll("_", " ")}: {check.candidate_value ?? "Not provided"}</span>
+              <span className={`cp-badge ${check.status === "met" ? "good" : check.status === "unknown" ? "warn" : "bad"}`}>
+                {check.status.replaceAll("_", " ")}
+              </span>
+            </div>
+          ))}
+        </details>
+      )}
+      {info.status === "needs_information" && <Link to="/profile">Complete your profile</Link>}
+    </div>
+  );
+}
 
 function JobRecommendations() {
   const [activeTab, setActiveTab] = useState("recommended");
@@ -29,6 +62,8 @@ function JobRecommendations() {
         api.get("/resumes/my_resumes"),
       ]);
 
+      const failed = [recRes, openRes, appRes, resumeRes].filter((r) => r.status === "rejected");
+      if (failed.length) setError("Some job information could not be loaded. Please refresh.");
       if (recRes.status === "fulfilled") {
         setRecommendations(recRes.value.data?.recommendations || []);
       }
@@ -125,7 +160,7 @@ function JobRecommendations() {
                 }`}
                 style={{ marginLeft: 8 }}
               >
-                {job.match_score}% Match
+                {job.match_score}% Evidence match
               </span>
             )}
           </div>
@@ -150,10 +185,15 @@ function JobRecommendations() {
           </p>
         )}
 
+        <Eligibility job={job} />
+        {isRecommendation && <p className="cp-muted" style={{ margin: 0 }}>
+          Required skill coverage: {job.skill_match_percentage}% · Assessed coverage: {job.assessment_coverage}%
+        </p>}
         <div className="skill-tags">
           {(job.required_skills || []).map((skill) => {
             const isMatched = (job.matched_skills || []).includes(skill);
             const isMissing = (job.missing_skills || []).includes(skill);
+            const isUnverified = (job.unverified_skills || []).includes(skill);
             return (
               <span
                 key={skill}
@@ -165,16 +205,25 @@ function JobRecommendations() {
                     : ""
                 }
               >
-                {isMatched ? `✓ ${skill}` : skill}
+                {isUnverified ? `${skill} (unassessed)` : isMatched ? `✓ ${skill}` : skill}
               </span>
             );
           })}
         </div>
 
+        <div className="cp-muted">
+          {job.eligible_degrees?.length > 0 && <div>Degrees: {job.eligible_degrees.join(", ")}</div>}
+          {job.eligible_branches?.length > 0 && <div>Branches: {job.eligible_branches.join(", ")}</div>}
+          {job.graduation_years?.length > 0 && <div>Graduation: {job.graduation_years.join(", ")}</div>}
+          {job.minimum_cgpa != null && <div>Minimum CGPA: {job.minimum_cgpa}/10</div>}
+          {job.preferred_skills?.length > 0 && <div>Preferred skills: {job.preferred_skills.join(", ")}</div>}
+          {job.application_deadline && <div>Deadline: {String(job.application_deadline).slice(0, 10)}</div>}
+        </div>
+
         <div className="cp-row-between" style={{ marginTop: "auto" }}>
           <span className="cp-muted">
             Exp: {job.experience_min ?? 0}
-            {job.experience_max ? `–${job.experience_max}` : "+"} yrs
+            {job.experience_max != null ? `–${job.experience_max}` : "+"} yrs
           </span>
 
           {alreadyApplied ? (
@@ -200,10 +249,9 @@ function JobRecommendations() {
       <section className="cp-header">
         <div>
           <p className="eyebrow">CAREER OPPORTUNITIES</p>
-          <h1>AI Job Recommendations &amp; Applications</h1>
+          <h1>Job Recommendations &amp; Applications</h1>
           <p>
-            Jobs ranked by compatibility with your skill profile, parsed
-            resumes, and profile preferences.
+            Jobs ranked using published eligibility requirements and skill assessment evidence. Recommendations are advisory, not hiring decisions.
           </p>
         </div>
 
@@ -251,10 +299,9 @@ function JobRecommendations() {
       ) : activeTab === "recommended" ? (
         recommendations.length === 0 ? (
           <div className="cp-card">
-            <h3>No open jobs available right now</h3>
+            <h3>No recommended jobs right now</h3>
             <p className="cp-muted">
-              Once verified recruiters publish job postings, AI-ranked matches
-              will appear here.
+              Check All Open Jobs for additional opportunities and update your profile to improve matching.
             </p>
           </div>
         ) : (
@@ -341,6 +388,8 @@ function JobRecommendations() {
             <h2>{applyingJob.title}</h2>
             <p className="cp-muted">{applyingJob.company_name}</p>
 
+            <Eligibility job={applyingJob} />
+            {applyingJob.eligibility?.status !== "eligible" && <p className="cp-muted">You may still apply; the recruiter will review the stated requirements and your application.</p>}
             {resumes.length === 0 ? (
               <div className="resume-alert resume-alert-error">
                 You must upload a resume in Resume Analysis before applying.

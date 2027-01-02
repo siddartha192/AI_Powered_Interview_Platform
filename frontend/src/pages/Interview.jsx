@@ -1,5 +1,5 @@
-
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import api from "../api/axios";
 import "./Interview.css";
 
@@ -11,15 +11,16 @@ const initialConfig = {
   number_of_questions: 5,
   max_adaptive_questions: 3,
   resume_id: "",
+  personalize: false,
 };
 
 function getErrorMessage(error, fallback) {
-  return (
-    error.response?.data?.detail ||
-    error.response?.data?.message ||
-    error.message ||
-    fallback
-  );
+  const detail = error.response?.data?.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => item.msg || "Invalid input").join(". ");
+  }
+  return error.response?.data?.message || error.message || fallback;
 }
 
 function EvaluationDetails({ evaluation }) {
@@ -85,7 +86,25 @@ function EvaluationDetails({ evaluation }) {
 }
 
 function Interview() {
-  const [config, setConfig] = useState(initialConfig);
+  const location = useLocation();
+  const [config, setConfig] = useState(() => {
+    const incoming = location.state;
+    if (
+      !incoming ||
+      typeof incoming.job_title !== "string" ||
+      !Array.isArray(incoming.skills)
+    ) {
+      return initialConfig;
+    }
+    return {
+      ...initialConfig,
+      job_title: incoming.job_title,
+      skills: incoming.skills.join(", "),
+      personalize: incoming.personalize === true,
+      number_of_questions: 3,
+      max_adaptive_questions: 1,
+    };
+  });
 
   const [session, setSession] = useState(null);
   const [sessionId, setSessionId] = useState("");
@@ -192,6 +211,7 @@ function Interview() {
         number_of_questions: Number(config.number_of_questions),
         max_adaptive_questions: Number(config.max_adaptive_questions),
         resume_id: config.resume_id.trim() || null,
+        personalize: config.personalize,
       };
 
       const response = await api.post(
@@ -387,6 +407,24 @@ function Interview() {
               <option value="medium">Medium</option>
               <option value="hard">Hard</option>
             </select>
+          </label>
+
+          <label>
+            <span>
+              <input
+                type="checkbox"
+                checked={config.personalize}
+                onChange={(event) =>
+                  updateConfig("personalize", event.target.checked)
+                }
+                style={{ width: "auto", marginRight: 8 }}
+              />
+              Personalize using my previous performance
+            </span>
+            <span style={{ fontWeight: 400 }}>
+              May adjust difficulty and prioritize weak, missing or unverified
+              skills. Recent questions may be used by AI to avoid repetition.
+            </span>
           </label>
 
           <label>
@@ -639,6 +677,17 @@ function Interview() {
         <p>
           Difficulty: {session.difficulty} · Answered: {answeredCount}
         </p>
+        {session.personalization?.enabled && (
+          <p>
+            Personalized · Priority skills:{" "}
+            {session.personalization.priority_skills?.join(", ") ||
+              "General role practice"}
+            {" · "}
+            {session.question_source === "question_bank"
+              ? "Question bank fallback"
+              : "AI-generated questions"}
+          </p>
+        )}
       </div>
 
       <section className="interview-panel question-panel">

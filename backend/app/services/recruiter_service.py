@@ -22,6 +22,7 @@ def serialize_recruiter(profile):
         "company_description": profile.get("company_description"),
         "location": profile.get("location"),
         "contact_email": profile.get("contact_email"),
+        "admin_notes": profile.get("admin_notes"),
         "verification_status": profile.get(
             "verification_status", "pending"
         )
@@ -92,6 +93,7 @@ def update_recruiter_profile(user_id: str, profile_data):
     # Any profile change requires fresh admin verification.
     update_fields["verification_status"] = "pending"
     update_fields["verified_at"] = None
+    update_fields["admin_notes"] = None
 
     collection.update_one(
         {"user_id": user_id},

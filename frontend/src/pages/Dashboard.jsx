@@ -68,6 +68,16 @@ const modules = [
     color: "purple",
     path: "/performance-report",
   },
+
+  {
+    icon: "📅",
+    title: "Personalized Preparation Plan",
+    description:
+      "Create a daily study schedule using your skill gaps and assessment history.",
+    action: "Build Preparation Plan",
+    color: "green",
+    path: "/preparation-plan",
+},
 ];
 
 const initialStats = {

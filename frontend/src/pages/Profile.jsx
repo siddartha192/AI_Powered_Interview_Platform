@@ -9,6 +9,8 @@ const emptyEducation = {
   start_year: "",
   end_year: "",
   grade: "",
+  graduation_year: "",
+  cgpa: "",
 };
 
 const emptyExperience = {
@@ -35,6 +37,7 @@ function Profile() {
   const [skillsInput, setSkillsInput] = useState("");
   const [education, setEducation] = useState([]);
   const [experience, setExperience] = useState([]);
+  const [experienceYears, setExperienceYears] = useState("");
   const [links, setLinks] = useState({
     linkedIn: "",
     github: "",
@@ -58,6 +61,7 @@ function Profile() {
       setSkillsInput((data.skills || []).join(", "));
       setEducation(data.education || []);
       setExperience(data.experience || []);
+      setExperienceYears(data.experience_years ?? "");
       setLinks({
         linkedIn: data.links?.linkedIn || "",
         github: data.links?.github || "",
@@ -97,6 +101,8 @@ function Profile() {
         start_year: item.start_year?.trim() || null,
         end_year: item.end_year?.trim() || null,
         grade: item.grade?.trim() || null,
+        graduation_year: item.graduation_year == null || item.graduation_year === "" ? null : Number(item.graduation_year),
+        cgpa: item.cgpa == null || item.cgpa === "" ? null : Number(item.cgpa),
       }));
 
     const cleanedExperience = experience
@@ -118,6 +124,7 @@ function Profile() {
       skills,
       education: cleanedEducation,
       experience: cleanedExperience,
+      experience_years: experienceYears === "" ? null : Number(experienceYears),
       links: {
         linkedIn: links.linkedIn.trim() || null,
         github: links.github.trim() || null,
@@ -141,7 +148,7 @@ function Profile() {
   function updateEducationField(index, field, value) {
     setEducation((prev) =>
       prev.map((item, idx) =>
-        idx === index ? { ...item, [field]: value } : item
+        idx === index ? { ...item, [field]: value, ...(field === "graduation_year" ? { end_year: value } : {}) } : item
       )
     );
   }
@@ -309,14 +316,28 @@ function Profile() {
                       />
                     </div>
                     <div className="cp-field">
-                      <label>Grade / CGPA</label>
+                      <label>Other grade or percentage (optional)</label>
                       <input
                         value={edu.grade || ""}
                         onChange={(e) =>
                           updateEducationField(index, "grade", e.target.value)
                         }
-                        placeholder="8.6 CGPA"
+                        placeholder="e.g. 85% or First Class"
                       />
+                    </div>
+                    <div className="cp-field">
+                      <label>Graduation year (expected or completed)</label>
+                      <input type="number" min={1900} max={2100} step={1}
+                        value={edu.graduation_year ?? (/^\d{4}$/.test(edu.end_year || "") ? edu.end_year : "")}
+                        onChange={(e) => updateEducationField(index, "graduation_year", e.target.value)}
+                        placeholder="2027" />
+                    </div>
+                    <div className="cp-field">
+                      <label>CGPA out of 10 (optional)</label>
+                      <input type="number" min={0} max={10} step={0.01}
+                        value={edu.cgpa ?? ""}
+                        onChange={(e) => updateEducationField(index, "cgpa", e.target.value)}
+                        placeholder="8.2" />
                     </div>
                   </div>
                   <div style={{ marginTop: 10 }}>
@@ -338,6 +359,13 @@ function Profile() {
           </section>
 
           <section className="cp-card">
+            <div className="cp-field" style={{ marginBottom: 16 }}>
+              <label htmlFor="experience-years">Total relevant professional experience (years, optional)</label>
+              <input id="experience-years" type="number" min={0} max={60} step={0.1}
+                value={experienceYears} onChange={(e) => setExperienceYears(e.target.value)}
+                placeholder="0 for fresher" />
+              <p className="cp-muted">Leave blank if not provided; experience is never estimated from the number of entries.</p>
+            </div>
             <div className="cp-row-between">
               <h2>Experience &amp; Internships</h2>
               <button

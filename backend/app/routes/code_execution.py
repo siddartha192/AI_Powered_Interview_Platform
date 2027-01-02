@@ -1,5 +1,6 @@
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from app.utils.security import require_role
 
 from app.schemas.code_execution import (
     CodeExecutionRequest,
@@ -17,7 +18,8 @@ from app.services.judge0_service import (
 
 router = APIRouter(
     prefix="/code-execution",
-    tags=["Code Execution"]
+    tags=["Code Execution"],
+    dependencies=[Depends(require_role("candidate"))]
 )
 
 

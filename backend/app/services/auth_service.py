@@ -46,6 +46,11 @@ def verify_password(
 
 
 def register_user(user_data):
+    role = getattr(user_data, "role", "candidate")
+    if role not in ("candidate", "recruiter"):
+        raise HTTPException(status_code=403, detail="Public registration cannot create administrators")
+    if not user_data.name.strip():
+        raise HTTPException(status_code=400, detail="Name is required")
     collection = get_user_collection()
 
     email = str(user_data.email).strip().lower()
@@ -64,12 +69,13 @@ def register_user(user_data):
     # Hash the password.
     hashed_password = hash_password(user_data.password)
 
-    # Public registration always creates a candidate.
+    # Public registration can create candidates or unverified recruiters only.
+    # Recruiter permissions require a separately verified company profile.
     user = {
         "name": user_data.name.strip(),
         "email": email,
         "password": hashed_password,
-        "role": "candidate",
+        "role": role,
         "is_active": True,
         "created_at": datetime.now(timezone.utc)
     }

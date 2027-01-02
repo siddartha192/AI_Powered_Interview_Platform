@@ -25,6 +25,11 @@ class JobRecommendationItem(BaseModel):
     assessment_coverage: float
     recommendation_score: float
     recommendation_reason: str
+    eligibility: dict = Field(default_factory=dict)
+    preferred_skills: list[str] = Field(default_factory=list)
+    matched_preferred_skills: list[str] = Field(default_factory=list)
+    already_applied: bool = False
+    application_status: str | None = None
 
 class JobRecommendationResponse(BaseModel):
     total_recommendations: int

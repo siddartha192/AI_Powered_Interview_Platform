@@ -8,6 +8,7 @@ from app.utils.security import (
 )
 
 from app.schemas.job import JobCreate, JobUpdate
+from app.config.database import get_database
 
 from app.services.recruiter_service import get_recruiter_profile
 
@@ -18,7 +19,7 @@ from app.services.job_service import (
     get_recruiter_jobs,
     get_recommended_jobs_for_candidate,
     update_job,
-    serialize_job
+    add_candidate_eligibility
 )
 
 
@@ -60,11 +61,10 @@ def create_new_job(
             detail="Maximum salary cannot be less than minimum"
         )
 
-    job_id = create_job(
-        request,
-        str(current_user["_id"]),
-        profile["company_name"]
-    )
+    try:
+        job_id = create_job(request, str(current_user["_id"]), profile["company_name"])
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
     return {
         "message": "Job created successfully",
@@ -76,7 +76,11 @@ def create_new_job(
 def list_open_jobs(
     current_user: dict = Depends(get_current_user)
 ):
-    return get_open_jobs()
+    jobs = get_open_jobs()
+    if current_user.get("role") == "candidate":
+        profile = get_database()["candidate_profiles"].find_one({"user_id": str(current_user["_id"])}) or {}
+        return [add_candidate_eligibility(job, profile) for job in jobs]
+    return jobs
 
 
 @router.get("/my")
@@ -101,6 +105,15 @@ def list_recommended_jobs(
     }
 
 
+@router.get("/{job_id}/eligibility")
+def check_my_job_eligibility(job_id: str, current_user: dict = Depends(require_role("candidate"))):
+    job = get_job_by_id(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    profile = get_database()["candidate_profiles"].find_one({"user_id": str(current_user["_id"])}) or {}
+    return add_candidate_eligibility(job, profile)["eligibility"]
+
+
 @router.get("/{job_id}")
 def read_job(
     job_id: str,
@@ -114,7 +127,10 @@ def read_job(
             detail="Job not found"
         )
 
-    return serialize_job(job)
+    if current_user.get("role") == "candidate":
+        profile = get_database()["candidate_profiles"].find_one({"user_id": str(current_user["_id"])}) or {}
+        return add_candidate_eligibility(job, profile)
+    return job
 
 
 @router.put("/{job_id}")

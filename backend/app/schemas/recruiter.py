@@ -24,3 +24,4 @@ class RecruiterProfileResponse(BaseModel):
     location: Optional[str] = None
     contact_email: Optional[str] = None
     verification_status: str
+    admin_notes: Optional[str] = None

@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
 
@@ -38,6 +37,8 @@ class InterviewSessionRequest(BaseModel):
     )
 
     resume_id: Optional[str] = None
+
+    personalize: bool = False
 
     max_adaptive_questions: int = Field(
         default=3,

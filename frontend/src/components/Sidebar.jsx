@@ -12,6 +12,7 @@ const candidateLinks = [
   { to: "/jobs", label: "Job Recommendations", icon: "✧" },
   { to: "/performance-report", label: "Performance Report", icon: "📈", },
   { to: "/notifications", label: "Notifications", icon: "🔔" },
+  { to: "/preparation-plan", label: "Preparation Plan", icon: "📅" },
 ];
 
 const recruiterLinks = [

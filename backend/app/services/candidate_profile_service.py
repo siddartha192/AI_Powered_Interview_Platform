@@ -53,6 +53,9 @@ def update_candidate_profile(
         exclude_none=True
     )
 
+    if "experience_years" in profile_data.model_fields_set:
+        update_data["experience_years"] = profile_data.experience_years
+
     if not update_data:
         raise HTTPException(
             status_code=400,

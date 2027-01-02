@@ -397,6 +397,11 @@ async function loadAdminData() {
                       <tr key={rec.id}>
                         <td>
                           <strong>{rec.company_name}</strong>
+                          <div className="cp-muted">{rec.full_name || ""} · {rec.location || "Location not supplied"}</div>
+                          {rec.company_website && /^https?:\/\//i.test(rec.company_website) && (
+                            <a href={rec.company_website} target="_blank" rel="noopener noreferrer">Company website</a>
+                          )}
+                          {rec.company_description && <p className="cp-muted">{rec.company_description}</p>}
                         </td>
                         <td>{rec.designation}</td>
                         <td>{rec.contact_email || "—"}</td>

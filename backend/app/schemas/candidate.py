@@ -92,6 +92,8 @@ class Education(BaseModel):
     start_year: Optional[str] = None
     end_year: Optional[str] = None
     grade: Optional[str] = None
+    graduation_year: Optional[int] = Field(default=None, ge=1900, le=2100)
+    cgpa: Optional[float] = Field(default=None, ge=0, le=10, allow_inf_nan=False)
 
 
 class Experience(BaseModel):
@@ -136,6 +138,7 @@ class CandidateProfileUpdate(BaseModel):
 
     skills: Optional[List[str]] = None
 
+    experience_years: Optional[float] = Field(default=None, ge=0, le=60, allow_inf_nan=False)
     education: Optional[List[Education]] = None
 
     experience: Optional[List[Experience]] = None
@@ -162,6 +165,7 @@ class CandidateProfileResponse(BaseModel):
         default_factory=list
     )
 
+    experience_years: Optional[float] = Field(default=None, ge=0, le=60, allow_inf_nan=False)
     education: List[Education] = Field(
         default_factory=list
     )

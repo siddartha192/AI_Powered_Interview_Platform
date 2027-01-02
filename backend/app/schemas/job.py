@@ -47,9 +47,40 @@ class JobUpdateRequest(BaseModel):
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import date
+from pydantic import field_validator
 
 
-class JobCreate(BaseModel):
+class JobEligibilityFields(BaseModel):
+    eligible_degrees: list[str] = Field(default_factory=list, max_length=20)
+    eligible_branches: list[str] = Field(default_factory=list, max_length=30)
+    graduation_years: list[int] = Field(default_factory=list, max_length=30)
+    minimum_cgpa: float | None = Field(default=None, ge=0, le=10, allow_inf_nan=False)
+    preferred_skills: list[str] = Field(default_factory=list, max_length=50)
+
+    @field_validator("eligible_degrees", "eligible_branches", "preferred_skills")
+    @classmethod
+    def clean_labels(cls, values):
+        if any(not v.strip() or len(v.strip()) > 100 for v in values):
+            raise ValueError("Each entry must contain 1–100 characters")
+        return list(dict.fromkeys(v.strip() for v in values))
+
+    @field_validator("graduation_years")
+    @classmethod
+    def valid_years(cls, values):
+        if any(not 1900 <= y <= 2100 for y in values):
+            raise ValueError("Graduation years must be between 1900 and 2100")
+        return sorted(set(values))
+
+
+def clean_required_skills(values):
+    if values is None:
+        return None
+    if not values or len(values) > 50 or any(not v.strip() or len(v.strip()) > 100 for v in values):
+        raise ValueError("Provide 1–50 skills with 1–100 characters each")
+    return list(dict.fromkeys(v.strip() for v in values))
+
+
+class JobCreate(JobEligibilityFields):
     title: str = Field(min_length=3, max_length=150)
     description: str = Field(min_length=20)
     required_skills: List[str] = Field(
@@ -67,8 +98,13 @@ class JobCreate(BaseModel):
     location: str
     application_deadline: Optional[date] = None
 
+    @field_validator("required_skills")
+    @classmethod
+    def validate_required(cls, values):
+        return clean_required_skills(values)
 
-class JobUpdate(BaseModel):
+
+class JobUpdate(JobEligibilityFields):
     title: Optional[str] = Field(default=None, min_length=3)
     description: Optional[str] = Field(default=None, min_length=20)
     required_skills: Optional[List[str]] = None
@@ -80,3 +116,8 @@ class JobUpdate(BaseModel):
     location: Optional[str] = None
     application_deadline: Optional[date] = None
     status: Optional[str] = None
+
+    @field_validator("required_skills")
+    @classmethod
+    def validate_required(cls, values):
+        return clean_required_skills(values)

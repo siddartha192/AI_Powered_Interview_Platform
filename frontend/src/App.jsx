@@ -23,6 +23,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import MainLayout from "./layouts/MainLayout";
 
 import PerformanceReport from "./pages/PerformanceReport";
+import PreparationPlan from "./pages/PreparationPlan";
 
 import "./App.css";
 
@@ -45,6 +46,7 @@ function App() {
             <Route path="/skill-analysis" element={<SkillAnalysis />} />
             <Route path="/jobs" element={<JobRecommendations />} />
             <Route path="/performance-report" element={<PerformanceReport />} />
+            <Route path="/preparation-plan" element={<PreparationPlan />} />
           </Route>
         </Route>
 
